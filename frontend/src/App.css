@@ -119,3 +119,67 @@ button:disabled {
 .keyword-box ul {
   padding-left: 20px;
 }
+.ai-feedback-section {
+  margin-top: 40px;
+  border-top: 2px dashed #e5e7eb;
+  padding-top: 30px;
+}
+
+.ai-header {
+  text-align: center;
+  margin-bottom: 30px;
+}
+
+.ai-header h2 {
+  color: #7c3aed;
+  margin: 0;
+}
+
+.ai-subtitle {
+  color: #6b7280;
+  margin-top: 8px;
+}
+
+.ai-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+  margin-top: 20px;
+}
+
+.ai-card {
+  background: #fdfaef;
+  border: 1px solid #fde047;
+  border-radius: 12px;
+  padding: 20px;
+  margin-bottom: 20px;
+}
+
+.ai-card.overall-assessment {
+  background: #f5f3ff;
+  border-color: #ddd6fe;
+}
+
+.ai-card.action-plan {
+  background: #f0fdf4;
+  border-color: #bbf7d0;
+}
+
+.ai-card h3 {
+  margin-top: 0;
+  color: #374151;
+}
+
+.ai-card ul {
+  padding-left: 20px;
+  margin: 0;
+}
+
+.ai-generate-button {
+  background: #7c3aed;
+  margin-top: 20px;
+}
+
+.ai-generate-button:hover {
+  background: #6d28d9;
+}

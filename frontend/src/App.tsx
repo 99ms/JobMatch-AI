@@ -1,6 +1,9 @@
 import { useState } from "react";
 import { analyzeResume } from "./services/api";
+import { generateResumeFeedback } from "./services/ai_api";
 import type { AnalysisResponse } from "./types/resume";
+import type { ResumeFeedbackResponse } from "./types/ai";
+import { AIFeedback } from "./components/features/AIFeedback";
 import "./App.css";
 
 function App() {
@@ -9,6 +12,10 @@ function App() {
   const [result, setResult] = useState<AnalysisResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+
+  const [aiResult, setAiResult] = useState<ResumeFeedbackResponse | null>(null);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState("");
 
   const handleAnalyze = async () => {
     if (!file) {
@@ -22,15 +29,38 @@ function App() {
     }
 
     setErrorMsg("");
+    setAiResult(null); // Clear previous AI results when analyzing a new resume
+    setAiError("");
     try {
       setLoading(true);
       const data = await analyzeResume({ file, jobDescription });
       setResult(data);
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error(error);
-      setErrorMsg(error.message || "Analysis failed.");
+      const msg = error instanceof Error ? error.message : "Analysis failed.";
+      setErrorMsg(msg);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleGenerateFeedback = async () => {
+    if (!result) return;
+    
+    setAiError("");
+    try {
+      setAiLoading(true);
+      const data = await generateResumeFeedback({
+        job_description: jobDescription,
+        resume_stats: result,
+      });
+      setAiResult(data);
+    } catch (error: unknown) {
+      console.error(error);
+      const msg = error instanceof Error ? error.message : "Failed to generate AI feedback.";
+      setAiError(msg);
+    } finally {
+      setAiLoading(false);
     }
   };
 
@@ -69,7 +99,7 @@ function App() {
 
         {errorMsg && <div className="error">{errorMsg}</div>}
 
-        <button onClick={handleAnalyze} disabled={loading}>
+        <button onClick={handleAnalyze} disabled={loading || aiLoading}>
           {loading ? "Analyzing..." : "Analyze Resume"}
         </button>
 
@@ -123,6 +153,18 @@ function App() {
                 )}
               </div>
             </div>
+
+            {aiError && <div className="error" style={{marginTop: '20px', color: 'red'}}>{aiError}</div>}
+            
+            <button 
+              className="ai-generate-button" 
+              onClick={handleGenerateFeedback} 
+              disabled={aiLoading || loading}
+            >
+              {aiLoading ? "Generating AI Feedback..." : aiResult ? "Regenerate AI Feedback" : "Generate AI Feedback"}
+            </button>
+
+            {aiResult && <AIFeedback feedback={aiResult} />}
           </div>
         )}
       </div>
