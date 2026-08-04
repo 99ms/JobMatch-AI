@@ -5,6 +5,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from fastapi.testclient import TestClient
+
 from app.core.config import settings
 from app.core.exceptions import (
     AIException,
@@ -29,7 +31,9 @@ from app.schemas.ai import (
     CoverLetterRequest,
     InterviewQuestionsRequest,
 )
+from app.schemas.resume import AnalysisResponse, SkillCategory, Statistics, SectionMatch
 from app.services.ai_service import AIService
+from app.main import app
 
 
 def make_openai_completion(
@@ -58,6 +62,46 @@ def make_provider_response(content: str = "mock") -> ProviderResponse:
         model="mock-model",
         duration_ms=1,
     )
+
+def make_analysis_response(**overrides) -> AnalysisResponse:
+    """Builds a minimal valid AnalysisResponse for use in test fixtures."""
+    defaults = dict(
+        filename="cv.pdf",
+        match_score=75.0,
+        matching_keywords=["python"],
+        missing_keywords=["docker"],
+        matched_skills=[
+            SkillCategory(
+                category="languages",
+                weight=3,
+                matched_skills=["python"],
+                missing_skills=[],
+                points_earned=15.0,
+                points_possible=15.0,
+            )
+        ],
+        missing_skills=[
+            SkillCategory(
+                category="cloud",
+                weight=2,
+                matched_skills=[],
+                missing_skills=["docker"],
+                points_earned=0.0,
+                points_possible=10.0,
+            )
+        ],
+        statistics=Statistics(
+            total_required_skills=2,
+            total_matched_skills=1,
+            total_missing_skills=1,
+            coverage_percentage=50.0,
+            total_points_earned=15.0,
+            total_points_possible=25.0,
+        ),
+        sections=[SectionMatch(section_name="skills", matched_skills=["python"])],
+    )
+    defaults.update(overrides)
+    return AnalysisResponse(**defaults)
 
 
 def make_resume_feedback_json(**overrides) -> str:
@@ -387,7 +431,7 @@ class TestAIService:
         service = AIService(provider=MockProvider())
         request = ResumeFeedbackRequest(
             job_description="Backend developer role",
-            resume_stats={"match_score": 75.0, "total_matched_skills": 4},
+            resume_stats=make_analysis_response(),
         )
         response = asyncio.get_event_loop().run_until_complete(
             service.generate_resume_feedback(request)
@@ -419,7 +463,7 @@ class TestAIService:
         self, response_content, diagnostic
     ):
         service = AIService(provider=MockProvider(response_content=response_content))
-        request = ResumeFeedbackRequest(job_description="Backend role", resume_stats={})
+        request = ResumeFeedbackRequest(job_description="Backend role", resume_stats=make_analysis_response())
 
         with pytest.raises(AIOutputValidationError, match=diagnostic):
             asyncio.get_event_loop().run_until_complete(
@@ -430,7 +474,7 @@ class TestAIService:
         service = AIService(provider=MockProvider())
         request = ResumeTailorRequest(
             job_description="Full stack developer",
-            resume_stats={"match_score": 60.0},
+            resume_stats=make_analysis_response(),
         )
         response = asyncio.get_event_loop().run_until_complete(
             service.tailor_resume(request)
@@ -442,7 +486,7 @@ class TestAIService:
         service = AIService(provider=MockProvider())
         request = CoverLetterRequest(
             job_description="Engineer at Acme Corp",
-            resume_stats={},
+            resume_stats=make_analysis_response(),
         )
         response = asyncio.get_event_loop().run_until_complete(
             service.generate_cover_letter(request)
@@ -453,7 +497,7 @@ class TestAIService:
         service = AIService(provider=MockProvider())
         request = InterviewQuestionsRequest(
             job_description="Senior Python developer",
-            resume_stats={},
+            resume_stats=make_analysis_response(),
         )
         response = asyncio.get_event_loop().run_until_complete(
             service.generate_interview_questions(request)
@@ -464,7 +508,7 @@ class TestAIService:
         service = AIService(provider=FailingProvider())
         request = ResumeFeedbackRequest(
             job_description="any",
-            resume_stats={},
+            resume_stats=make_analysis_response(),
         )
         with pytest.raises(AIRateLimitError):
             asyncio.get_event_loop().run_until_complete(
@@ -476,7 +520,7 @@ class TestAIService:
         service = AIService(provider=MockProvider())
         request = ResumeFeedbackRequest(
             job_description="any",
-            resume_stats={},
+            resume_stats=make_analysis_response(),
         )
         with caplog.at_level(logging.INFO, logger="app.services.ai_service"):
             asyncio.get_event_loop().run_until_complete(
@@ -487,7 +531,7 @@ class TestAIService:
     def test_service_logs_on_failure(self, caplog):
         import logging
         service = AIService(provider=FailingProvider())
-        request = ResumeFeedbackRequest(job_description="any", resume_stats={})
+        request = ResumeFeedbackRequest(job_description="any", resume_stats=make_analysis_response())
         with caplog.at_level(logging.ERROR, logger="app.services.ai_service"):
             with pytest.raises(AIRateLimitError):
                 asyncio.get_event_loop().run_until_complete(
@@ -535,3 +579,157 @@ class TestExceptions:
     def test_exception_carries_message(self):
         exc = InvalidAPIKeyError("Key is wrong")
         assert str(exc) == "Key is wrong"
+
+
+# ---------------------------------------------------------------------------
+# 9. Prompt Rendering
+# ---------------------------------------------------------------------------
+
+class TestPromptRender:
+    def test_render_substitutes_job_description(self):
+        rendered = PromptManager.render(
+            "resume_feedback",
+            "v1",
+            job_description="Python developer at Acme",
+            resume_stats="{}",
+        )
+        assert "Python developer at Acme" in rendered
+        assert "{job_description}" not in rendered
+
+    def test_render_substitutes_resume_stats(self):
+        rendered = PromptManager.render(
+            "resume_feedback",
+            "v1",
+            job_description="any",
+            resume_stats='{"match_score": 80}',
+        )
+        assert '{"match_score": 80}' in rendered
+        assert "{resume_stats}" not in rendered
+
+    def test_render_raises_key_error_on_missing_variable(self):
+        with pytest.raises(KeyError):
+            PromptManager.render(
+                "resume_feedback",
+                "v1",
+                job_description="only one of two required vars",
+                # resume_stats deliberately omitted
+            )
+
+    def test_service_sends_formatted_prompt_not_raw_template(self):
+        """The provider should receive a rendered prompt, not a template with {placeholders}."""
+        received_prompts: list[str] = []
+
+        class CapturingProvider(BaseAIProvider):
+            model = "capturing"
+
+            async def generate(self, prompt: str) -> ProviderResponse:
+                received_prompts.append(prompt)
+                return make_provider_response(make_resume_feedback_json())
+
+        service = AIService(provider=CapturingProvider())
+        request = ResumeFeedbackRequest(
+            job_description="Backend engineer at Acme",
+            resume_stats=make_analysis_response(),
+        )
+        asyncio.get_event_loop().run_until_complete(
+            service.generate_resume_feedback(request)
+        )
+
+        assert len(received_prompts) == 1
+        sent = received_prompts[0]
+        assert "{job_description}" not in sent
+        assert "{resume_stats}" not in sent
+        assert "Backend engineer at Acme" in sent
+
+
+# ---------------------------------------------------------------------------
+# 10. AI Endpoint (HTTP layer)
+# ---------------------------------------------------------------------------
+
+class TestAIEndpoint:
+    """Tests the HTTP adapter layer. Every test injects a MockProvider to avoid any network calls."""
+
+    @staticmethod
+    def _client_with_provider(provider: BaseAIProvider) -> TestClient:
+        """Returns a TestClient whose AIService is backed by the given provider."""
+        from app.api.endpoints import ai as ai_module
+        from app.services.ai_service import AIService
+
+        test_service = AIService(provider=provider)
+        app.dependency_overrides[ai_module._get_ai_service] = lambda: test_service
+        client = TestClient(app, raise_server_exceptions=False)
+        return client
+
+    def teardown_method(self, _method):
+        """Clear dependency overrides after every test."""
+        app.dependency_overrides.clear()
+
+    def _valid_payload(self) -> dict:
+        return {
+            "job_description": "Backend engineer requiring Python and Docker.",
+            "resume_stats": make_analysis_response().model_dump(),
+        }
+
+    def test_valid_request_returns_200_with_feedback(self):
+        client = self._client_with_provider(MockProvider())
+        resp = client.post("/ai/resume-feedback", json=self._valid_payload())
+        assert resp.status_code == 200
+        body = resp.json()
+        assert "overall_assessment" in body
+        assert isinstance(body["strengths"], list)
+        assert isinstance(body["action_plan"], list)
+
+    def test_missing_job_description_returns_422_before_ai(self):
+        """FastAPI request validation must reject malformed bodies without calling AIService."""
+        client = self._client_with_provider(MockProvider())
+        payload = self._valid_payload()
+        del payload["job_description"]
+        resp = client.post("/ai/resume-feedback", json=payload)
+        assert resp.status_code == 422
+
+    def test_missing_resume_stats_returns_422_before_ai(self):
+        client = self._client_with_provider(MockProvider())
+        payload = self._valid_payload()
+        del payload["resume_stats"]
+        resp = client.post("/ai/resume-feedback", json=payload)
+        assert resp.status_code == 422
+
+    def test_rate_limit_error_returns_429(self):
+        client = self._client_with_provider(FailingProvider())
+        resp = client.post("/ai/resume-feedback", json=self._valid_payload())
+        assert resp.status_code == 429
+
+    def test_timeout_error_returns_504(self):
+        class TimeoutProvider(BaseAIProvider):
+            model = "timeout"
+            async def generate(self, prompt: str) -> ProviderResponse:
+                raise AITimeoutError("Timed out.")
+
+        client = self._client_with_provider(TimeoutProvider())
+        resp = client.post("/ai/resume-feedback", json=self._valid_payload())
+        assert resp.status_code == 504
+
+    def test_output_validation_error_returns_502(self):
+        client = self._client_with_provider(MockProvider(response_content="not-json"))
+        resp = client.post("/ai/resume-feedback", json=self._valid_payload())
+        assert resp.status_code == 502
+
+    def test_invalid_api_key_returns_503(self):
+        class NoKeyProvider(BaseAIProvider):
+            model = "no-key"
+            async def generate(self, prompt: str) -> ProviderResponse:
+                raise InvalidAPIKeyError("No key.")
+
+        client = self._client_with_provider(NoKeyProvider())
+        resp = client.post("/ai/resume-feedback", json=self._valid_payload())
+        assert resp.status_code == 503
+
+    def test_provider_unavailable_returns_503(self):
+        class UnavailableProvider(BaseAIProvider):
+            model = "unavailable"
+            async def generate(self, prompt: str) -> ProviderResponse:
+                raise ProviderUnavailableError("Down.")
+
+        client = self._client_with_provider(UnavailableProvider())
+        resp = client.post("/ai/resume-feedback", json=self._valid_payload())
+        assert resp.status_code == 503

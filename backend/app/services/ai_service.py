@@ -1,3 +1,4 @@
+import json
 import logging
 import time
 import uuid
@@ -114,10 +115,15 @@ class AIService:
         self, request: ResumeFeedbackRequest
     ) -> ResumeFeedbackResponse:
         """
-        Loads the feedback prompt, delegates generation, and returns validated output.
+        Renders the feedback prompt with the structured ATS output, delegates generation,
+        and returns a validated ResumeFeedbackResponse.
         """
-        prompt = PromptManager.get_prompt("resume_feedback", "v1")
-        # Milestone 3: format prompt with request.resume_stats / request.job_description
+        prompt = PromptManager.render(
+            "resume_feedback",
+            "v1",
+            job_description=request.job_description,
+            resume_stats=request.resume_stats.model_dump_json(indent=2),
+        )
         content = await self._call_provider("generate_resume_feedback", prompt)
         return ResponseParser.parse_resume_feedback(content)
 

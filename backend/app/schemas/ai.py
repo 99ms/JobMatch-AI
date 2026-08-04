@@ -1,5 +1,6 @@
 from pydantic import BaseModel, ConfigDict
-from typing import List, Dict, Any, Optional
+from typing import List, Optional
+from app.schemas.resume import AnalysisResponse
 
 # --- Provider Independent Models ---
 
@@ -20,7 +21,7 @@ class ProviderResponse(BaseModel):
 
 class BaseAIRequest(BaseModel):
     job_description: str
-    resume_stats: Dict[str, Any]  # Parsed ATS structured stats
+    resume_stats: AnalysisResponse  # Strongly-typed structured ATS output
 
 class ResumeFeedbackRequest(BaseAIRequest):
     pass
