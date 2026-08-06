@@ -183,3 +183,90 @@ button:disabled {
 .ai-generate-button:hover {
   background: #6d28d9;
 }
+
+.tailoring-section {
+  margin-top: 40px;
+  border-top: 2px dashed #059669;
+  padding-top: 30px;
+}
+
+.tailoring-strategy-card {
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  border-radius: 12px;
+  padding: 20px;
+  margin-bottom: 25px;
+}
+
+.tailoring-strategy-card h3 {
+  margin-top: 0;
+  color: #065f46;
+}
+
+.section-group-title {
+  color: #047857;
+  margin-top: 25px;
+  margin-bottom: 15px;
+  border-bottom: 1px solid #d1fae5;
+  padding-bottom: 8px;
+}
+
+.suggestion-card {
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  padding: 18px;
+  margin-bottom: 18px;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.04);
+}
+
+.diff-box {
+  border-radius: 8px;
+  padding: 12px;
+  margin-bottom: 10px;
+}
+
+.diff-label {
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  display: block;
+  margin-bottom: 4px;
+}
+
+.diff-original {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+}
+
+.diff-original .diff-label {
+  color: #991b1b;
+}
+
+.diff-suggested {
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+}
+
+.diff-suggested .diff-label {
+  color: #166534;
+}
+
+.suggestion-reason {
+  font-size: 14px;
+  color: #374151;
+  background: #f9fafb;
+  padding: 10px;
+  border-radius: 6px;
+  margin-top: 10px;
+}
+
+.tailor-generate-button {
+  background: #059669;
+  margin-top: 20px;
+}
+
+.tailor-generate-button:hover {
+  background: #047857;
+}

@@ -68,8 +68,27 @@ class ResumeTailorResponse(BaseModel):
     tailoring_strategy: str
     suggestions: List[TailoringSuggestion]
 
+class CoverLetterSection(str, Enum):
+    INTRODUCTION = "introduction"
+    EXPERIENCE = "experience"
+    SKILLS = "skills"
+    MOTIVATION = "motivation"
+    CLOSING = "closing"
+
+class EvidenceItem(BaseModel):
+    source: str
+    evidence: str
+
+class CoverLetterParagraph(BaseModel):
+    section: CoverLetterSection
+    title: str
+    content: str
+    supporting_evidence: List[EvidenceItem]
+
 class CoverLetterResponse(BaseModel):
-    cover_letter: str
+    model_config = ConfigDict(extra="forbid")
+
+    paragraphs: List[CoverLetterParagraph]
 
 class InterviewQuestionsResponse(BaseModel):
     questions: List[str]

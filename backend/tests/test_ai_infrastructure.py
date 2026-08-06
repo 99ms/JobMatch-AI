@@ -133,6 +133,26 @@ def make_resume_tailor_json(**overrides) -> str:
     return json.dumps(payload)
 
 
+def make_cover_letter_json(**overrides) -> str:
+    payload = {
+        "paragraphs": [
+            {
+                "section": "introduction",
+                "title": "Opening Statement",
+                "content": "I am writing to express my interest in the Python Engineer position.",
+                "supporting_evidence": [
+                    {
+                        "source": "ATS matched_skills",
+                        "evidence": "Matched core skill: Python"
+                    }
+                ]
+            }
+        ],
+    }
+    payload.update(overrides)
+    return json.dumps(payload)
+
+
 class MockProvider(BaseAIProvider):
     """In-process provider that never makes network calls."""
 
@@ -523,15 +543,73 @@ class TestAIService:
             await service.tailor_resume(request)
 
     @pytest.mark.asyncio
-    async def test_generate_cover_letter_returns_stub(self):
-        service = AIService(provider=MockProvider())
+    async def test_generate_cover_letter_returns_validated_response(self):
+        service = AIService(provider=MockProvider(response_content=make_cover_letter_json()))
         request = CoverLetterRequest(
             job_description="Engineer at Acme Corp",
             resume_stats=make_analysis_response(),
         )
-        response = await service.generate_cover_letter(request
+        response = await service.generate_cover_letter(request)
+        assert len(response.paragraphs) == 1
+        assert response.paragraphs[0].section.value == "introduction"
+        assert response.paragraphs[0].supporting_evidence[0].source == "ATS matched_skills"
+
+    @pytest.mark.asyncio
+    async def test_generate_cover_letter_rejects_zero_paragraphs(self):
+        zero_para_json = json.dumps({"paragraphs": []})
+        service = AIService(provider=MockProvider(response_content=zero_para_json))
+        request = CoverLetterRequest(
+            job_description="Engineer at Acme Corp",
+            resume_stats=make_analysis_response(),
         )
-        assert response.cover_letter
+        with pytest.raises(AIOutputValidationError, match="at least one paragraph"):
+            await service.generate_cover_letter(request)
+
+    @pytest.mark.asyncio
+    async def test_generate_cover_letter_rejects_duplicate_sections(self):
+        dup_section_json = json.dumps({
+            "paragraphs": [
+                {
+                    "section": "introduction",
+                    "title": "Intro 1",
+                    "content": "First intro paragraph.",
+                    "supporting_evidence": [{"source": "s1", "evidence": "e1"}]
+                },
+                {
+                    "section": "introduction",
+                    "title": "Intro 2",
+                    "content": "Second intro paragraph.",
+                    "supporting_evidence": [{"source": "s2", "evidence": "e2"}]
+                }
+            ]
+        })
+        service = AIService(provider=MockProvider(response_content=dup_section_json))
+        request = CoverLetterRequest(
+            job_description="Engineer at Acme Corp",
+            resume_stats=make_analysis_response(),
+        )
+        with pytest.raises(AIOutputValidationError, match="duplicate section types"):
+            await service.generate_cover_letter(request)
+
+    @pytest.mark.asyncio
+    async def test_generate_cover_letter_rejects_invalid_section_enum(self):
+        invalid_enum_json = json.dumps({
+            "paragraphs": [
+                {
+                    "section": "unsupported_section",
+                    "title": "Title",
+                    "content": "Content",
+                    "supporting_evidence": []
+                }
+            ]
+        })
+        service = AIService(provider=MockProvider(response_content=invalid_enum_json))
+        request = CoverLetterRequest(
+            job_description="Engineer at Acme Corp",
+            resume_stats=make_analysis_response(),
+        )
+        with pytest.raises(AIOutputValidationError):
+            await service.generate_cover_letter(request)
 
     @pytest.mark.asyncio
     async def test_generate_interview_questions_returns_stub(self):

@@ -141,12 +141,14 @@ class AIService:
     async def generate_cover_letter(
         self, request: CoverLetterRequest
     ) -> CoverLetterResponse:
-        """Stub."""
-        prompt = PromptManager.get_prompt("cover_letter", "v1")
-        _ = await self._call_provider("generate_cover_letter", prompt)
-        return CoverLetterResponse(
-            cover_letter="[Stub] Cover letter will be generated in Milestone 5."
+        prompt = PromptManager.render(
+            "cover_letter",
+            "v1",
+            job_description=request.job_description,
+            resume_stats=request.resume_stats.model_dump_json(indent=2),
         )
+        content = await self._call_provider("generate_cover_letter", prompt)
+        return ResponseParser.parse_cover_letter(content)
 
     async def generate_interview_questions(
         self, request: InterviewQuestionsRequest

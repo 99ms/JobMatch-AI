@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { analyzeResume } from "./services/api";
-import { generateResumeFeedback } from "./services/ai_api";
+import { generateResumeFeedback, generateResumeTailoring } from "./services/ai_api";
 import type { AnalysisResponse } from "./types/resume";
-import type { ResumeFeedbackResponse } from "./types/ai";
+import type { ResumeFeedbackResponse, ResumeTailorResponse } from "./types/ai";
 import { AIFeedback } from "./components/features/AIFeedback";
+import { ResumeTailoring } from "./components/features/ResumeTailoring";
 import "./App.css";
 
 function App() {
@@ -17,6 +18,10 @@ function App() {
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState("");
 
+  const [tailorResult, setTailorResult] = useState<ResumeTailorResponse | null>(null);
+  const [tailorLoading, setTailorLoading] = useState(false);
+  const [tailorError, setTailorError] = useState("");
+
   const handleAnalyze = async () => {
     if (!file) {
       alert("Please select a resume.");
@@ -29,8 +34,10 @@ function App() {
     }
 
     setErrorMsg("");
-    setAiResult(null); // Clear previous AI results when analyzing a new resume
+    setAiResult(null); // Clear previous AI feedback when analyzing a new resume
     setAiError("");
+    setTailorResult(null); // Clear previous tailoring results when analyzing a new resume
+    setTailorError("");
     try {
       setLoading(true);
       const data = await analyzeResume({ file, jobDescription });
@@ -48,6 +55,8 @@ function App() {
     if (!result) return;
     
     setAiError("");
+    setTailorResult(null); // Clear existing tailoring results when new AI feedback is generated
+    setTailorError("");
     try {
       setAiLoading(true);
       const data = await generateResumeFeedback({
@@ -61,6 +70,26 @@ function App() {
       setAiError(msg);
     } finally {
       setAiLoading(false);
+    }
+  };
+
+  const handleGenerateTailoring = async () => {
+    if (!result) return;
+
+    setTailorError("");
+    try {
+      setTailorLoading(true);
+      const data = await generateResumeTailoring({
+        job_description: jobDescription,
+        resume_stats: result,
+      });
+      setTailorResult(data);
+    } catch (error: unknown) {
+      console.error(error);
+      const msg = error instanceof Error ? error.message : "Failed to generate resume tailoring suggestions.";
+      setTailorError(msg);
+    } finally {
+      setTailorLoading(false);
     }
   };
 
@@ -99,7 +128,7 @@ function App() {
 
         {errorMsg && <div className="error">{errorMsg}</div>}
 
-        <button onClick={handleAnalyze} disabled={loading || aiLoading}>
+        <button onClick={handleAnalyze} disabled={loading || aiLoading || tailorLoading}>
           {loading ? "Analyzing..." : "Analyze Resume"}
         </button>
 
@@ -159,12 +188,32 @@ function App() {
             <button 
               className="ai-generate-button" 
               onClick={handleGenerateFeedback} 
-              disabled={aiLoading || loading}
+              disabled={aiLoading || loading || tailorLoading}
             >
               {aiLoading ? "Generating AI Feedback..." : aiResult ? "Regenerate AI Feedback" : "Generate AI Feedback"}
             </button>
 
-            {aiResult && <AIFeedback feedback={aiResult} />}
+            {aiResult && (
+              <>
+                <AIFeedback feedback={aiResult} />
+
+                {tailorError && <div className="error" style={{marginTop: '20px', color: 'red'}}>{tailorError}</div>}
+
+                <button
+                  className="tailor-generate-button"
+                  onClick={handleGenerateTailoring}
+                  disabled={tailorLoading || aiLoading || loading}
+                >
+                  {tailorLoading
+                    ? "Generating Resume Tailoring..."
+                    : tailorResult
+                    ? "Regenerate Resume Tailoring"
+                    : "Generate Resume Tailoring"}
+                </button>
+
+                {tailorResult && <ResumeTailoring tailoring={tailorResult} />}
+              </>
+            )}
           </div>
         )}
       </div>
