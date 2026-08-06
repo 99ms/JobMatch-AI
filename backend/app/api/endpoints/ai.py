@@ -7,7 +7,14 @@ from app.core.exceptions import (
     InvalidAPIKeyError,
     ProviderUnavailableError,
 )
-from app.schemas.ai import ResumeFeedbackRequest, ResumeFeedbackResponse
+from contextlib import asynccontextmanager
+from typing import AsyncGenerator
+from app.schemas.ai import (
+    ResumeFeedbackRequest,
+    ResumeFeedbackResponse,
+    ResumeTailorRequest,
+    ResumeTailorResponse,
+)
 from app.services.ai_service import AIService, ai_service
 
 router = APIRouter(prefix="/ai", tags=["AI"])
@@ -16,6 +23,21 @@ router = APIRouter(prefix="/ai", tags=["AI"])
 def _get_ai_service() -> AIService:
     """Dependency that returns the module-level AIService singleton."""
     return ai_service
+
+
+@asynccontextmanager
+async def _handle_ai_exceptions() -> AsyncGenerator[None, None]:
+    """Context manager to map AI domain exceptions to HTTP error status codes."""
+    try:
+        yield
+    except AIRateLimitError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+    except AITimeoutError as exc:
+        raise HTTPException(status_code=504, detail=str(exc)) from exc
+    except AIOutputValidationError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except (InvalidAPIKeyError, ProviderUnavailableError) as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
 @router.post("/resume-feedback", response_model=ResumeFeedbackResponse)
@@ -40,17 +62,31 @@ async def resume_feedback(
     - 503  Provider unavailable or API key misconfiguration.
     - 504  Provider request timed out.
     """
-    try:
+    async with _handle_ai_exceptions():
         return await service.generate_resume_feedback(request)
 
-    except AIRateLimitError as exc:
-        raise HTTPException(status_code=429, detail=str(exc)) from exc
 
-    except AITimeoutError as exc:
-        raise HTTPException(status_code=504, detail=str(exc)) from exc
+@router.post("/tailor", response_model=ResumeTailorResponse)
+async def tailor_resume(
+    request: ResumeTailorRequest,
+    service: AIService = Depends(_get_ai_service),
+) -> ResumeTailorResponse:
+    """
+    Generate section-by-section resume tailoring suggestions grounded in ATS analysis.
 
-    except AIOutputValidationError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    Accepts the full AnalysisResponse payload produced by POST /resume/analyze
+    plus the original job description. Never re-runs the ATS engine internally.
 
-    except (InvalidAPIKeyError, ProviderUnavailableError) as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    Returns a ResumeTailorResponse containing:
+    - tailoring_strategy: High-level overview of tailoring recommendations
+    - suggestions: List of TailoringSuggestion objects (section, original, suggested, reason)
+
+    Error codes:
+    - 422  Invalid request body (FastAPI validation; no AI call made).
+    - 429  Provider rate limit exceeded.
+    - 502  Provider returned a response that failed output validation.
+    - 503  Provider unavailable or API key misconfiguration.
+    - 504  Provider request timed out.
+    """
+    async with _handle_ai_exceptions():
+        return await service.tailor_resume(request)

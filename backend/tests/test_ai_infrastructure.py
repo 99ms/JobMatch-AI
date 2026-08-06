@@ -117,6 +117,22 @@ def make_resume_feedback_json(**overrides) -> str:
     return json.dumps(payload)
 
 
+def make_resume_tailor_json(**overrides) -> str:
+    payload = {
+        "tailoring_strategy": "Focus on highlighting Python experience in projects.",
+        "suggestions": [
+            {
+                "section": "experience",
+                "original": "Developed backend web apps using Python.",
+                "suggested": "Engineered scalable backend REST microservices using Python.",
+                "reason": "Emphasizes matched core language skill and Backend experience."
+            }
+        ],
+    }
+    payload.update(overrides)
+    return json.dumps(payload)
+
+
 class MockProvider(BaseAIProvider):
     """In-process provider that never makes network calls."""
 
@@ -270,15 +286,15 @@ class TestProviderFactory:
 # ---------------------------------------------------------------------------
 
 class TestProviderAbstraction:
-    def test_mock_provider_implements_interface(self):
+    @pytest.mark.asyncio
+    async def test_mock_provider_implements_interface(self):
         provider = MockProvider()
         assert isinstance(provider, BaseAIProvider)
 
-    def test_mock_provider_returns_provider_response(self):
+    @pytest.mark.asyncio
+    async def test_mock_provider_returns_provider_response(self):
         provider = MockProvider()
-        response = asyncio.get_event_loop().run_until_complete(
-            provider.generate("test prompt")
-        )
+        response = await provider.generate("test prompt")
         assert isinstance(response, ProviderResponse)
         assert response.provider == "mock"
         assert isinstance(response.content, str)
@@ -308,13 +324,13 @@ class TestOpenAIProvider:
 
         return provider, client, client_class
 
-    def test_generate_returns_provider_independent_response(self):
+    @pytest.mark.asyncio
+    async def test_generate_returns_provider_independent_response(self):
         provider, client, client_class = self._make_provider(
             make_openai_completion("Useful response", prompt_tokens=11, completion_tokens=7)
         )
 
-        response = asyncio.get_event_loop().run_until_complete(
-            provider.generate("test prompt")
+        response = await provider.generate("test prompt"
         )
 
         client_class.assert_called_once_with(api_key="test-key")
@@ -332,24 +348,25 @@ class TestOpenAIProvider:
         )
         assert response.duration_ms >= 0
 
-    def test_generate_uses_estimated_tokens_when_usage_is_missing(self):
+    @pytest.mark.asyncio
+    async def test_generate_uses_estimated_tokens_when_usage_is_missing(self):
         provider, _, _ = self._make_provider(
             make_openai_completion("Generated response", None, None)
         )
 
-        response = asyncio.get_event_loop().run_until_complete(
-            provider.generate("one two three")
+        response = await provider.generate("one two three"
         )
 
         assert response.token_usage.prompt_tokens == estimate_tokens("one two three")
         assert response.token_usage.completion_tokens == estimate_tokens("Generated response")
 
-    def test_generate_rejects_missing_api_key_without_calling_sdk(self):
+    @pytest.mark.asyncio
+    async def test_generate_rejects_missing_api_key_without_calling_sdk(self):
         with patch.object(settings, "OPENAI_API_KEY", None):
             with patch("app.providers.openai_provider.AsyncOpenAI") as client_class:
                 provider = OpenAIProvider()
                 with pytest.raises(InvalidAPIKeyError):
-                    asyncio.get_event_loop().run_until_complete(provider.generate("prompt"))
+                    await provider.generate("prompt")
 
         client_class.assert_not_called()
 
@@ -363,7 +380,8 @@ class TestOpenAIProvider:
             ("APIStatusError", ProviderUnavailableError),
         ],
     )
-    def test_generate_translates_sdk_errors(self, exception_name, expected_exception):
+    @pytest.mark.asyncio
+    async def test_generate_translates_sdk_errors(self, exception_name, expected_exception):
         class FakeSDKError(Exception):
             pass
 
@@ -372,7 +390,7 @@ class TestOpenAIProvider:
 
         with patch("app.providers.openai_provider." + exception_name, FakeSDKError):
             with pytest.raises(expected_exception):
-                asyncio.get_event_loop().run_until_complete(provider.generate("prompt"))
+                await provider.generate("prompt")
 
     @pytest.mark.parametrize(
         "completion",
@@ -382,11 +400,12 @@ class TestOpenAIProvider:
             make_openai_completion("   "),
         ],
     )
-    def test_generate_rejects_malformed_sdk_responses(self, completion):
+    @pytest.mark.asyncio
+    async def test_generate_rejects_malformed_sdk_responses(self, completion):
         provider, _, _ = self._make_provider(completion)
 
         with pytest.raises(InvalidAIResponseError):
-            asyncio.get_event_loop().run_until_complete(provider.generate("prompt"))
+            await provider.generate("prompt")
 
 
 # ---------------------------------------------------------------------------
@@ -427,14 +446,14 @@ class TestAIService:
         service = AIService(provider=MockProvider())
         assert service._provider is not None
 
-    def test_generate_resume_feedback_returns_validated_response(self):
+    @pytest.mark.asyncio
+    async def test_generate_resume_feedback_returns_validated_response(self):
         service = AIService(provider=MockProvider())
         request = ResumeFeedbackRequest(
             job_description="Backend developer role",
             resume_stats=make_analysis_response(),
         )
-        response = asyncio.get_event_loop().run_until_complete(
-            service.generate_resume_feedback(request)
+        response = await service.generate_resume_feedback(request
         )
         assert response.overall_assessment == "The ATS analysis reports a strong match."
         assert response.strengths == ["ATS matched Python."]
@@ -459,63 +478,85 @@ class TestAIService:
             ),
         ],
     )
-    def test_generate_resume_feedback_rejects_invalid_model_output(
+    @pytest.mark.asyncio
+    async def test_generate_resume_feedback_rejects_invalid_model_output(
         self, response_content, diagnostic
     ):
         service = AIService(provider=MockProvider(response_content=response_content))
         request = ResumeFeedbackRequest(job_description="Backend role", resume_stats=make_analysis_response())
 
         with pytest.raises(AIOutputValidationError, match=diagnostic):
-            asyncio.get_event_loop().run_until_complete(
-                service.generate_resume_feedback(request)
+            await service.generate_resume_feedback(request
             )
 
-    def test_tailor_resume_returns_stub(self):
-        service = AIService(provider=MockProvider())
+    @pytest.mark.asyncio
+    async def test_tailor_resume_returns_validated_response(self):
+        service = AIService(provider=MockProvider(response_content=make_resume_tailor_json()))
         request = ResumeTailorRequest(
             job_description="Full stack developer",
             resume_stats=make_analysis_response(),
         )
-        response = asyncio.get_event_loop().run_until_complete(
-            service.tailor_resume(request)
-        )
-        assert response.tailored_summary
-        assert isinstance(response.tailored_bullet_points, list)
+        response = await service.tailor_resume(request)
+        assert response.tailoring_strategy
+        assert len(response.suggestions) == 1
+        assert response.suggestions[0].section.value == "experience"
 
-    def test_generate_cover_letter_returns_stub(self):
+    @pytest.mark.asyncio
+    async def test_tailor_resume_rejects_invalid_section_enum(self):
+        invalid_json = json.dumps({
+            "tailoring_strategy": "Strategy summary",
+            "suggestions": [
+                {
+                    "section": "hobbies",  # Invalid enum value
+                    "original": "Playing guitar",
+                    "suggested": "Team player",
+                    "reason": "Invalid section"
+                }
+            ]
+        })
+        service = AIService(provider=MockProvider(response_content=invalid_json))
+        request = ResumeTailorRequest(
+            job_description="Full stack developer",
+            resume_stats=make_analysis_response(),
+        )
+        with pytest.raises(AIOutputValidationError):
+            await service.tailor_resume(request)
+
+    @pytest.mark.asyncio
+    async def test_generate_cover_letter_returns_stub(self):
         service = AIService(provider=MockProvider())
         request = CoverLetterRequest(
             job_description="Engineer at Acme Corp",
             resume_stats=make_analysis_response(),
         )
-        response = asyncio.get_event_loop().run_until_complete(
-            service.generate_cover_letter(request)
+        response = await service.generate_cover_letter(request
         )
         assert response.cover_letter
 
-    def test_generate_interview_questions_returns_stub(self):
+    @pytest.mark.asyncio
+    async def test_generate_interview_questions_returns_stub(self):
         service = AIService(provider=MockProvider())
         request = InterviewQuestionsRequest(
             job_description="Senior Python developer",
             resume_stats=make_analysis_response(),
         )
-        response = asyncio.get_event_loop().run_until_complete(
-            service.generate_interview_questions(request)
+        response = await service.generate_interview_questions(request
         )
         assert isinstance(response.questions, list)
 
-    def test_provider_exception_propagates(self):
+    @pytest.mark.asyncio
+    async def test_provider_exception_propagates(self):
         service = AIService(provider=FailingProvider())
         request = ResumeFeedbackRequest(
             job_description="any",
             resume_stats=make_analysis_response(),
         )
         with pytest.raises(AIRateLimitError):
-            asyncio.get_event_loop().run_until_complete(
-                service.generate_resume_feedback(request)
+            await service.generate_resume_feedback(request
             )
 
-    def test_service_logs_on_success(self, caplog):
+    @pytest.mark.asyncio
+    async def test_service_logs_on_success(self, caplog):
         import logging
         service = AIService(provider=MockProvider())
         request = ResumeFeedbackRequest(
@@ -523,19 +564,18 @@ class TestAIService:
             resume_stats=make_analysis_response(),
         )
         with caplog.at_level(logging.INFO, logger="app.services.ai_service"):
-            asyncio.get_event_loop().run_until_complete(
-                service.generate_resume_feedback(request)
+            await service.generate_resume_feedback(request
             )
         assert any("ai_operation" in r.message for r in caplog.records)
 
-    def test_service_logs_on_failure(self, caplog):
+    @pytest.mark.asyncio
+    async def test_service_logs_on_failure(self, caplog):
         import logging
         service = AIService(provider=FailingProvider())
         request = ResumeFeedbackRequest(job_description="any", resume_stats=make_analysis_response())
         with caplog.at_level(logging.ERROR, logger="app.services.ai_service"):
             with pytest.raises(AIRateLimitError):
-                asyncio.get_event_loop().run_until_complete(
-                    service.generate_resume_feedback(request)
+                await service.generate_resume_feedback(request
                 )
         assert any("ai_operation" in r.message for r in caplog.records)
 
@@ -615,7 +655,8 @@ class TestPromptRender:
                 # resume_stats deliberately omitted
             )
 
-    def test_service_sends_formatted_prompt_not_raw_template(self):
+    @pytest.mark.asyncio
+    async def test_service_sends_formatted_prompt_not_raw_template(self):
         """The provider should receive a rendered prompt, not a template with {placeholders}."""
         received_prompts: list[str] = []
 
@@ -631,8 +672,7 @@ class TestPromptRender:
             job_description="Backend engineer at Acme",
             resume_stats=make_analysis_response(),
         )
-        asyncio.get_event_loop().run_until_complete(
-            service.generate_resume_feedback(request)
+        await service.generate_resume_feedback(request
         )
 
         assert len(received_prompts) == 1
@@ -733,3 +773,98 @@ class TestAIEndpoint:
         client = self._client_with_provider(UnavailableProvider())
         resp = client.post("/ai/resume-feedback", json=self._valid_payload())
         assert resp.status_code == 503
+
+
+class TestTailorEndpoint:
+    """Tests the HTTP adapter layer for /ai/tailor."""
+
+    @staticmethod
+    def _client_with_provider(provider: BaseAIProvider) -> TestClient:
+        """Returns a TestClient whose AIService is backed by the given provider."""
+        from app.api.endpoints import ai as ai_module
+        from app.services.ai_service import AIService
+
+        test_service = AIService(provider=provider)
+        app.dependency_overrides[ai_module._get_ai_service] = lambda: test_service
+        client = TestClient(app, raise_server_exceptions=False)
+        return client
+
+    def teardown_method(self, _method):
+        """Clear dependency overrides after every test."""
+        app.dependency_overrides.clear()
+
+    def _valid_payload(self) -> dict:
+        return {
+            "job_description": "Full stack engineer position.",
+            "resume_stats": make_analysis_response().model_dump(),
+        }
+
+    def test_valid_request_returns_200_with_tailoring(self):
+        client = self._client_with_provider(MockProvider(response_content=make_resume_tailor_json()))
+        resp = client.post("/ai/tailor", json=self._valid_payload())
+        assert resp.status_code == 200
+        body = resp.json()
+        assert "tailoring_strategy" in body
+        assert isinstance(body["suggestions"], list)
+        assert body["suggestions"][0]["section"] == "experience"
+
+    def test_empty_json_object_returns_422_before_ai(self):
+        """FastAPI request validation must reject empty object {} without calling AIService."""
+        client = self._client_with_provider(MockProvider(response_content=make_resume_tailor_json()))
+        resp = client.post("/ai/tailor", json={})
+        assert resp.status_code == 422
+
+    def test_missing_job_description_returns_422_before_ai(self):
+        client = self._client_with_provider(MockProvider(response_content=make_resume_tailor_json()))
+        payload = self._valid_payload()
+        del payload["job_description"]
+        resp = client.post("/ai/tailor", json=payload)
+        assert resp.status_code == 422
+
+    def test_missing_resume_stats_returns_422_before_ai(self):
+        client = self._client_with_provider(MockProvider(response_content=make_resume_tailor_json()))
+        payload = self._valid_payload()
+        del payload["resume_stats"]
+        resp = client.post("/ai/tailor", json=payload)
+        assert resp.status_code == 422
+
+    def test_rate_limit_error_returns_429(self):
+        client = self._client_with_provider(FailingProvider())
+        resp = client.post("/ai/tailor", json=self._valid_payload())
+        assert resp.status_code == 429
+
+    def test_timeout_error_returns_504(self):
+        class TimeoutProvider(BaseAIProvider):
+            model = "timeout"
+            async def generate(self, prompt: str) -> ProviderResponse:
+                raise AITimeoutError("Timed out.")
+
+        client = self._client_with_provider(TimeoutProvider())
+        resp = client.post("/ai/tailor", json=self._valid_payload())
+        assert resp.status_code == 504
+
+    def test_output_validation_error_returns_502(self):
+        client = self._client_with_provider(MockProvider(response_content="not-json"))
+        resp = client.post("/ai/tailor", json=self._valid_payload())
+        assert resp.status_code == 502
+
+    def test_invalid_api_key_returns_503(self):
+        class NoKeyProvider(BaseAIProvider):
+            model = "no-key"
+            async def generate(self, prompt: str) -> ProviderResponse:
+                raise InvalidAPIKeyError("No key.")
+
+        client = self._client_with_provider(NoKeyProvider())
+        resp = client.post("/ai/tailor", json=self._valid_payload())
+        assert resp.status_code == 503
+
+    def test_provider_unavailable_returns_503(self):
+        class UnavailableProvider(BaseAIProvider):
+            model = "unavailable"
+            async def generate(self, prompt: str) -> ProviderResponse:
+                raise ProviderUnavailableError("Down.")
+
+        client = self._client_with_provider(UnavailableProvider())
+        resp = client.post("/ai/tailor", json=self._valid_payload())
+        assert resp.status_code == 503
+

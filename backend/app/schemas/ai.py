@@ -1,6 +1,15 @@
+from enum import Enum
 from pydantic import BaseModel, ConfigDict
-from typing import List, Optional
+from typing import List
 from app.schemas.resume import AnalysisResponse
+
+class ResumeSection(str, Enum):
+    SUMMARY = "summary"
+    EXPERIENCE = "experience"
+    PROJECTS = "projects"
+    SKILLS = "skills"
+    EDUCATION = "education"
+    CERTIFICATIONS = "certifications"
 
 # --- Provider Independent Models ---
 
@@ -47,9 +56,17 @@ class ResumeFeedbackResponse(BaseModel):
     ats_optimization: List[str]
     action_plan: List[str]
 
+class TailoringSuggestion(BaseModel):
+    section: ResumeSection
+    original: str
+    suggested: str
+    reason: str
+
 class ResumeTailorResponse(BaseModel):
-    tailored_summary: str
-    tailored_bullet_points: List[str]
+    model_config = ConfigDict(extra="forbid")
+
+    tailoring_strategy: str
+    suggestions: List[TailoringSuggestion]
 
 class CoverLetterResponse(BaseModel):
     cover_letter: str

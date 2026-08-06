@@ -1,4 +1,3 @@
-import json
 import logging
 import time
 import uuid
@@ -130,13 +129,14 @@ class AIService:
     async def tailor_resume(
         self, request: ResumeTailorRequest
     ) -> ResumeTailorResponse:
-        """Stub."""
-        prompt = PromptManager.get_prompt("tailor_resume", "v1")
-        _ = await self._call_provider("tailor_resume", prompt)
-        return ResumeTailorResponse(
-            tailored_summary="[Stub] Summary will be generated in Milestone 4.",
-            tailored_bullet_points=[],
+        prompt = PromptManager.render(
+            "tailor_resume",
+            "v1",
+            job_description=request.job_description,
+            resume_stats=request.resume_stats.model_dump_json(indent=2),
         )
+        content = await self._call_provider("tailor_resume", prompt)
+        return ResponseParser.parse_resume_tailor(content)
 
     async def generate_cover_letter(
         self, request: CoverLetterRequest
