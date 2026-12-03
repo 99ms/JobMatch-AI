@@ -1,4 +1,4 @@
-import type { AnalysisResponse } from "./resume";
+import type { ATSAnalysis } from "./resume";
 
 export type ResumeSection =
   | "summary"
@@ -10,7 +10,7 @@ export type ResumeSection =
 
 export interface ResumeFeedbackRequest {
   job_description: string;
-  resume_stats: AnalysisResponse;
+  resume_stats: ATSAnalysis;
 }
 
 export interface ResumeFeedbackResponse {
@@ -31,7 +31,7 @@ export interface TailoringSuggestion {
 
 export interface ResumeTailorRequest {
   job_description: string;
-  resume_stats: AnalysisResponse;
+  resume_stats: ATSAnalysis;
 }
 
 export interface ResumeTailorResponse {

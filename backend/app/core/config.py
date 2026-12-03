@@ -1,9 +1,10 @@
 from pydantic_settings import BaseSettings
-from pydantic import ConfigDict
+from pydantic import ConfigDict, Field
 from typing import Optional
 
 class Settings(BaseSettings):
     PROJECT_NAME: str = "JobMatch AI"
+    RESUME_EXTRACTED_TEXT_MAX_BYTES: int = Field(default=128 * 1024, gt=0)
     
     # AI Infrastructure Settings
     AI_PROVIDER: str = "openai"

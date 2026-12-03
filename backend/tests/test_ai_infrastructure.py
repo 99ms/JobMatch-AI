@@ -1,6 +1,7 @@
 import pytest
 import asyncio
 import json
+import traceback
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -18,6 +19,7 @@ from app.core.exceptions import (
     AIOutputValidationError,
 )
 from app.utils.prompt_manager import PromptManager
+from app.utils.response_parser import ResponseParser
 from app.utils.token_utils import estimate_tokens
 from app.providers.base_provider import BaseAIProvider
 from app.providers.provider_factory import ProviderFactory
@@ -174,6 +176,119 @@ class FailingProvider(BaseAIProvider):
 
     async def generate(self, prompt: str) -> ProviderResponse:
         raise AIRateLimitError("Rate limit exceeded.")
+
+
+@pytest.mark.parametrize(("path", "output", "request_type", "response_type"), [
+    ("/ai/resume-feedback", make_resume_feedback_json,
+     "ResumeFeedbackRequest", "ResumeFeedbackResponse"),
+    ("/ai/tailor", make_resume_tailor_json, "ResumeTailorRequest", "ResumeTailorResponse"),
+    ("/ai/cover-letter", make_cover_letter_json, "CoverLetterRequest", "CoverLetterResponse"),
+])
+def test_ai_routes_keep_contracts_and_exclude_resume_evidence(
+    client, monkeypatch, caplog, path, output, request_type, response_type
+):
+    from app.api.endpoints.ai import _get_ai_service
+
+    marker = "PRIVATE_RESUME_MARKER"
+    provider = MockProvider(response_content=output())
+    generate = AsyncMock(wraps=provider.generate)
+    provider.generate = generate
+    service = AIService(provider=provider)
+    monkeypatch.setitem(app.dependency_overrides, _get_ai_service, lambda: service)
+    analysis = make_analysis_response(
+        resume_evidence={"sections": [
+            {"id": "section-1", "label": "unclassified", "text": marker},
+        ]}
+    )
+
+    # Programmatic callers can pass an AnalysisResponse instance directly.
+    direct_request = CoverLetterRequest(job_description="Python", resume_stats=analysis)
+    assert "resume_evidence" not in direct_request.resume_stats.model_dump()
+
+    payload = {"job_description": "Python", "resume_stats": analysis.model_dump()}
+    with caplog.at_level("INFO", logger="app.services.ai_service"):
+        result = client.post(path, json=payload)
+    assert result.status_code == 200
+    assert marker not in result.text
+    assert marker not in caplog.text
+    generate.assert_awaited_once()
+    (prompt,) = generate.await_args.args
+    assert '"match_score": 75.0' in prompt
+    assert "resume_evidence" not in prompt
+    assert marker not in prompt
+
+    # A missing sibling field would otherwise echo the supplied ATS object.
+    del payload["resume_stats"]["match_score"]
+    payload["resume_stats"]["resume_evidence"] = {"sections": marker}
+    invalid = client.post(path, json=payload)
+    assert invalid.status_code == 422
+    assert invalid.json()["detail"] == [
+        {"loc": ["body", "resume_stats", "match_score"], "type": "missing",
+         "msg": "Field required"},
+    ]
+    assert marker not in invalid.text
+    assert marker not in caplog.text
+    generate.assert_awaited_once()
+
+    schema = client.get("/openapi.json").json()
+    operation = schema["paths"][path]["post"]
+    assert operation["requestBody"]["content"]["application/json"]["schema"]["$ref"] == (
+        f"#/components/schemas/{request_type}"
+    )
+    assert operation["responses"]["200"]["content"]["application/json"]["schema"]["$ref"] == (
+        f"#/components/schemas/{response_type}"
+    )
+    models = schema["components"]["schemas"]
+    ats_ref = models[request_type]["properties"]["resume_stats"]["$ref"]
+    assert "resume_evidence" not in models[ats_ref.rsplit("/", 1)[-1]]["properties"]
+    assert "resume_evidence" in models["AnalysisResponse"]["properties"]
+
+
+@pytest.mark.parametrize(("path", "parse", "invalid_output"), [
+    ("/ai/resume-feedback", ResponseParser.parse_resume_feedback,
+     make_resume_feedback_json(strengths={"PRIVATE_PROVIDER_MARKER": True})),
+    ("/ai/tailor", ResponseParser.parse_resume_tailor,
+     make_resume_tailor_json(suggestions=[{"section": "PRIVATE_PROVIDER_MARKER"}])),
+    ("/ai/cover-letter", ResponseParser.parse_cover_letter,
+     make_cover_letter_json(paragraphs=[{"section": "PRIVATE_PROVIDER_MARKER"}])),
+])
+def test_validation_does_not_expose_provider_output(
+    client, monkeypatch, caplog, path, parse, invalid_output
+):
+    from app.api.endpoints.ai import _get_ai_service
+
+    marker = "PRIVATE_PROVIDER_MARKER"
+    with pytest.raises(AIOutputValidationError) as exc:
+        parse(invalid_output)
+    assert "failed schema validation" in str(exc.value)
+    assert marker not in "".join(traceback.format_exception(exc.value))
+
+    provider = MockProvider(response_content=invalid_output)
+    monkeypatch.setitem(app.dependency_overrides, _get_ai_service, lambda: AIService(provider))
+    result = client.post(path, json={
+        "job_description": "Python",
+        "resume_stats": make_analysis_response().model_dump(),
+    })
+    assert result.status_code == 502
+    assert result.json() == {"detail": "AI provider returned an invalid response."}
+    assert marker not in caplog.text
+
+
+def test_http_provider_error_does_not_echo_exception(client, monkeypatch, caplog):
+    from app.api.endpoints.ai import _get_ai_service
+
+    marker = "PRIVATE_PROVIDER_MARKER"
+    provider = MockProvider()
+    provider.generate = AsyncMock(side_effect=InvalidAIResponseError(marker))
+    monkeypatch.setitem(app.dependency_overrides, _get_ai_service, lambda: AIService(provider))
+    result = client.post("/ai/cover-letter", json={
+        "job_description": "Python",
+        "resume_stats": make_analysis_response().model_dump(),
+    })
+    assert result.status_code == 502
+    assert result.json() == {"detail": "AI provider returned an invalid response."}
+    assert "InvalidAIResponseError" in caplog.text
+    assert marker not in caplog.text
 
 
 # ---------------------------------------------------------------------------

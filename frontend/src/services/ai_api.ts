@@ -4,8 +4,21 @@ import type {
   ResumeTailorRequest,
   ResumeTailorResponse,
 } from "../types/ai";
+import type { ATSAnalysis } from "../types/resume";
 
 const API_BASE_URL = 'http://127.0.0.1:8000';
+
+function serializeAIRequest({ job_description, resume_stats }: ResumeFeedbackRequest): string {
+  const {
+    filename, match_score, matching_keywords, missing_keywords,
+    matched_skills, missing_skills, statistics, sections,
+  } = resume_stats;
+  const ats: ATSAnalysis = {
+    filename, match_score, matching_keywords, missing_keywords,
+    matched_skills, missing_skills, statistics, sections,
+  };
+  return JSON.stringify({ job_description, resume_stats: ats });
+}
 
 const HTTP_ERROR_MAP: Record<number, string> = {
   422: "The request data was invalid. Please ensure all required information is provided.",
@@ -15,78 +28,39 @@ const HTTP_ERROR_MAP: Record<number, string> = {
   504: "The AI generation took too long and timed out. Please try again.",
 };
 
-export const generateResumeFeedback = async (
-  request: ResumeFeedbackRequest
-): Promise<ResumeFeedbackResponse> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/ai/resume-feedback`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(request),
-    });
+async function postAI<T>(
+  path: string,
+  request: ResumeFeedbackRequest,
+  fallback: string,
+): Promise<T> {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: serializeAIRequest(request),
+  }).catch(() => {
+    throw new Error("Unable to connect to the AI service. Please check your connection and try again.");
+  });
 
-    if (!response.ok) {
-      const errorData = await response.json().catch(() => ({}));
-      console.error(`AI API Error (${response.status}):`, errorData.detail || 'Unknown error');
-      const userMessage =
-        HTTP_ERROR_MAP[response.status] ||
-        "An unexpected error occurred while generating AI feedback. Please try again.";
-      throw new Error(userMessage);
-    }
-
-    return await response.json();
-  } catch (error: unknown) {
-    if (error instanceof Error) {
-      if (
-        Object.values(HTTP_ERROR_MAP).includes(error.message) ||
-        error.message.includes("unexpected error")
-      ) {
-        throw error;
-      }
-    }
-    console.error('AI API Network/Unexpected Error:', error);
-    throw new Error("Unable to connect to the AI service. Please check your connection and try again.", {
-      cause: error,
-    });
+  if (!response.ok) {
+    console.error(`AI request failed (HTTP ${response.status}).`);
+    throw new Error(HTTP_ERROR_MAP[response.status] || fallback);
   }
-};
 
-export const generateResumeTailoring = async (
-  request: ResumeTailorRequest
-): Promise<ResumeTailorResponse> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/ai/tailor`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(request),
-    });
+  return response.json().catch(() => {
+    throw new Error("The AI service returned an unreadable response. Please try again.");
+  });
+}
 
-    if (!response.ok) {
-      const errorData = await response.json().catch(() => ({}));
-      console.error(`AI Tailor API Error (${response.status}):`, errorData.detail || 'Unknown error');
-      const userMessage =
-        HTTP_ERROR_MAP[response.status] ||
-        "An unexpected error occurred while generating resume tailoring suggestions. Please try again.";
-      throw new Error(userMessage);
-    }
+export const generateResumeFeedback = (request: ResumeFeedbackRequest) =>
+  postAI<ResumeFeedbackResponse>(
+    "/ai/resume-feedback",
+    request,
+    "An unexpected error occurred while generating AI feedback. Please try again.",
+  );
 
-    return await response.json();
-  } catch (error: unknown) {
-    if (error instanceof Error) {
-      if (
-        Object.values(HTTP_ERROR_MAP).includes(error.message) ||
-        error.message.includes("unexpected error")
-      ) {
-        throw error;
-      }
-    }
-    console.error('AI Tailor API Network/Unexpected Error:', error);
-    throw new Error("Unable to connect to the AI service. Please check your connection and try again.", {
-      cause: error,
-    });
-  }
-};
+export const generateResumeTailoring = (request: ResumeTailorRequest) =>
+  postAI<ResumeTailorResponse>(
+    "/ai/tailor",
+    request,
+    "An unexpected error occurred while generating resume tailoring suggestions. Please try again.",
+  );

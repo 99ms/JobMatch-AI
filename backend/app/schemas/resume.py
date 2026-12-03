@@ -1,5 +1,5 @@
-from pydantic import BaseModel
-from typing import List, Optional
+from pydantic import BaseModel, ConfigDict, Field
+from typing import List
 
 class AnalysisRequest(BaseModel):
     job_description: str
@@ -24,7 +24,9 @@ class SectionMatch(BaseModel):
     section_name: str
     matched_skills: List[str]
 
-class AnalysisResponse(BaseModel):
+class ATSAnalysis(BaseModel):
+    model_config = ConfigDict(extra="ignore", revalidate_instances="subclass-instances")
+
     filename: str
     match_score: float
     
@@ -36,4 +38,17 @@ class AnalysisResponse(BaseModel):
     matched_skills: List[SkillCategory]
     missing_skills: List[SkillCategory]
     statistics: Statistics
-    sections: List[SectionMatch] = []
+    sections: List[SectionMatch] = Field(default_factory=list)
+
+class ResumeEvidenceSection(BaseModel):
+    id: str
+    label: str
+    text: str
+
+class ResumeEvidence(BaseModel):
+    sections: List[ResumeEvidenceSection]
+
+class AnalysisResponse(ATSAnalysis):
+    resume_evidence: ResumeEvidence | None = Field(
+        default=None, exclude_if=lambda evidence: evidence is None
+    )

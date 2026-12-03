@@ -1,7 +1,7 @@
 from enum import Enum
 from pydantic import BaseModel, ConfigDict
 from typing import List
-from app.schemas.resume import AnalysisResponse
+from app.schemas.resume import ATSAnalysis
 
 class ResumeSection(str, Enum):
     SUMMARY = "summary"
@@ -30,7 +30,7 @@ class ProviderResponse(BaseModel):
 
 class BaseAIRequest(BaseModel):
     job_description: str
-    resume_stats: AnalysisResponse  # Strongly-typed structured ATS output
+    resume_stats: ATSAnalysis
 
 class ResumeFeedbackRequest(BaseAIRequest):
     pass

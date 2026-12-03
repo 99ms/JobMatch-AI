@@ -26,7 +26,7 @@ export interface SectionMatch {
   matched_skills: string[];
 }
 
-export interface AnalysisResponse {
+export interface ATSAnalysis {
   filename: string;
   match_score: number;
   matching_keywords: string[];
@@ -35,4 +35,18 @@ export interface AnalysisResponse {
   missing_skills: SkillCategory[];
   statistics: Statistics;
   sections: SectionMatch[];
+}
+
+export interface ResumeEvidenceSection {
+  id: string;
+  label: string;
+  text: string;
+}
+
+export interface ResumeEvidence {
+  sections: ResumeEvidenceSection[];
+}
+
+export interface AnalysisResponse extends ATSAnalysis {
+  resume_evidence?: ResumeEvidence | null;
 }

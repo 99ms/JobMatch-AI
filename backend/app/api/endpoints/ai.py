@@ -1,9 +1,11 @@
 from fastapi import APIRouter, Depends, HTTPException
+from app.api.validation import PrivateInputRoute
 
 from app.core.exceptions import (
     AIOutputValidationError,
     AIRateLimitError,
     AITimeoutError,
+    InvalidAIResponseError,
     InvalidAPIKeyError,
     ProviderUnavailableError,
 )
@@ -19,7 +21,7 @@ from app.schemas.ai import (
 )
 from app.services.ai_service import AIService, ai_service
 
-router = APIRouter(prefix="/ai", tags=["AI"])
+router = APIRouter(prefix="/ai", tags=["AI"], route_class=PrivateInputRoute)
 
 
 def _get_ai_service() -> AIService:
@@ -32,14 +34,14 @@ async def _handle_ai_exceptions() -> AsyncGenerator[None, None]:
     """Context manager to map AI domain exceptions to HTTP error status codes."""
     try:
         yield
-    except AIRateLimitError as exc:
-        raise HTTPException(status_code=429, detail=str(exc)) from exc
-    except AITimeoutError as exc:
-        raise HTTPException(status_code=504, detail=str(exc)) from exc
-    except AIOutputValidationError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
-    except (InvalidAPIKeyError, ProviderUnavailableError) as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except AIRateLimitError:
+        raise HTTPException(status_code=429, detail="AI provider rate limit exceeded.") from None
+    except AITimeoutError:
+        raise HTTPException(status_code=504, detail="AI provider request timed out.") from None
+    except (AIOutputValidationError, InvalidAIResponseError):
+        raise HTTPException(status_code=502, detail="AI provider returned an invalid response.") from None
+    except (InvalidAPIKeyError, ProviderUnavailableError):
+        raise HTTPException(status_code=503, detail="AI provider is unavailable.") from None
 
 
 @router.post("/resume-feedback", response_model=ResumeFeedbackResponse)

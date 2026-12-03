@@ -38,3 +38,20 @@ The engine calculates both the legacy flat lists and a new structured representa
 - `total_matched_skills`
 - `total_missing_skills`
 - `coverage_percentage`
+
+The analysis endpoint returns two distinct section views. `sections` contains
+only ATS section-to-skill matches. `resume_evidence.sections` contains ordered
+blocks of original extracted text, with snapshot-scoped IDs and a section label.
+The response uses `Cache-Control: no-store`. Existing AI operations receive
+only the ATS fields.
+
+PDF parser diagnostics can contain raw text and PDF metadata. The application
+suppresses those diagnostics and reports unexpected extraction failures with
+a fixed message. Resume and AI validation errors omit submitted values and
+use fixed public messages.
+
+`RESUME_EXTRACTED_TEXT_MAX_BYTES` defaults to 131,072 (128 KiB). The endpoint
+measures UTF-8 bytes after extraction and returns HTTP 413 if the text exceeds
+the limit. The limit does not represent an LLM token budget or guarantee fit
+within a model's context window. PDF upload size and extraction resource limits
+are separate concerns.

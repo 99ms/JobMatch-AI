@@ -43,7 +43,6 @@ function App() {
       const data = await analyzeResume({ file, jobDescription });
       setResult(data);
     } catch (error: unknown) {
-      console.error(error);
       const msg = error instanceof Error ? error.message : "Analysis failed.";
       setErrorMsg(msg);
     } finally {
@@ -65,7 +64,6 @@ function App() {
       });
       setAiResult(data);
     } catch (error: unknown) {
-      console.error(error);
       const msg = error instanceof Error ? error.message : "Failed to generate AI feedback.";
       setAiError(msg);
     } finally {
@@ -85,7 +83,6 @@ function App() {
       });
       setTailorResult(data);
     } catch (error: unknown) {
-      console.error(error);
       const msg = error instanceof Error ? error.message : "Failed to generate resume tailoring suggestions.";
       setTailorError(msg);
     } finally {

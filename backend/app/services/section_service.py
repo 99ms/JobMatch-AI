@@ -1,5 +1,7 @@
 import re
 
+from app.schemas.resume import ResumeEvidence, ResumeEvidenceSection
+
 # Common headers found in resumes
 SECTION_HEADERS = [
     r"experience",
@@ -21,7 +23,7 @@ SECTION_HEADERS = [
     r"publications"
 ]
 
-def is_section_header(line: str) -> str:
+def is_section_header(line: str) -> str | None:
     """
     Checks if a line is a likely section header.
     Returns the normalized header name if found, else None.
@@ -34,6 +36,38 @@ def is_section_header(line: str) -> str:
     if line in [h.replace('\\', '') for h in SECTION_HEADERS]:
         return line
     return None
+
+
+def _detect_section_header(line: str) -> str | None:
+    # Keep the ATS heuristic for short, standalone headings.
+    if len(line.strip()) < 40:
+        return is_section_header(line)
+    return None
+
+
+def extract_resume_evidence(text: str) -> ResumeEvidence:
+    """Slice extracted text at recognized headings without changing its contents."""
+    sections: list[ResumeEvidenceSection] = []
+    start = 0
+    offset = 0
+    label = "unclassified"
+    # Match the ATS line boundaries while keeping all original line endings.
+    for line in text.split("\n"):
+        heading = _detect_section_header(line)
+        if heading is not None:
+            if offset > start:
+                sections.append(ResumeEvidenceSection(
+                    id=f"section-{len(sections) + 1}", label=label, text=text[start:offset]
+                ))
+            start = offset
+            label = heading
+        offset += len(line) + 1
+
+    if start < len(text):
+        sections.append(ResumeEvidenceSection(
+            id=f"section-{len(sections) + 1}", label=label, text=text[start:]
+        ))
+    return ResumeEvidence(sections=sections)
 
 def parse_sections(text: str) -> dict:
     """
@@ -50,19 +84,18 @@ def parse_sections(text: str) -> dict:
         # Here we do a simple check against our known list
         
         # Heuristic: headers are usually short
-        if len(line.strip()) < 40:
-            header_name = is_section_header(line)
-            if header_name:
-                # Save previous section
-                if current_text:
-                    if current_section not in sections:
-                        sections[current_section] = ""
-                    sections[current_section] += "\n".join(current_text) + "\n"
-                
-                # Start new section
-                current_section = header_name
-                current_text = []
-                continue
+        header_name = _detect_section_header(line)
+        if header_name:
+            # Save previous section
+            if current_text:
+                if current_section not in sections:
+                    sections[current_section] = ""
+                sections[current_section] += "\n".join(current_text) + "\n"
+
+            # Start new section
+            current_section = header_name
+            current_text = []
+            continue
                 
         current_text.append(line)
         

@@ -20,8 +20,8 @@ class ResponseParser:
             payload: Any = json.loads(content)
         except json.JSONDecodeError as exc:
             raise AIOutputValidationError(
-                f"Resume feedback response is not valid JSON: {exc.msg}."
-            ) from exc
+                f"Resume feedback response is not valid JSON at line {exc.lineno}, column {exc.colno}."
+            ) from None
 
         if not isinstance(payload, dict):
             raise AIOutputValidationError(
@@ -30,11 +30,10 @@ class ResponseParser:
 
         try:
             return ResumeFeedbackResponse.model_validate(payload)
-        except ValidationError as exc:
-            errors = exc.errors(include_url=False)
+        except ValidationError:
             raise AIOutputValidationError(
-                f"Resume feedback response failed schema validation: {errors}"
-            ) from exc
+                "Resume feedback response failed schema validation."
+            ) from None
 
     @staticmethod
     def parse_resume_tailor(content: str) -> ResumeTailorResponse:
@@ -46,8 +45,8 @@ class ResponseParser:
             payload: Any = json.loads(content)
         except json.JSONDecodeError as exc:
             raise AIOutputValidationError(
-                f"Resume tailor response is not valid JSON: {exc.msg}."
-            ) from exc
+                f"Resume tailor response is not valid JSON at line {exc.lineno}, column {exc.colno}."
+            ) from None
 
         if not isinstance(payload, dict):
             raise AIOutputValidationError(
@@ -56,11 +55,10 @@ class ResponseParser:
 
         try:
             return ResumeTailorResponse.model_validate(payload)
-        except ValidationError as exc:
-            errors = exc.errors(include_url=False)
+        except ValidationError:
             raise AIOutputValidationError(
-                f"Resume tailor response failed schema validation: {errors}"
-            ) from exc
+                "Resume tailor response failed schema validation."
+            ) from None
 
     @staticmethod
     def parse_cover_letter(content: str) -> CoverLetterResponse:
@@ -72,8 +70,8 @@ class ResponseParser:
             payload: Any = json.loads(content)
         except json.JSONDecodeError as exc:
             raise AIOutputValidationError(
-                f"Cover letter response is not valid JSON: {exc.msg}."
-            ) from exc
+                f"Cover letter response is not valid JSON at line {exc.lineno}, column {exc.colno}."
+            ) from None
 
         if not isinstance(payload, dict):
             raise AIOutputValidationError(
@@ -82,11 +80,10 @@ class ResponseParser:
 
         try:
             response_model = CoverLetterResponse.model_validate(payload)
-        except ValidationError as exc:
-            errors = exc.errors(include_url=False)
+        except ValidationError:
             raise AIOutputValidationError(
-                f"Cover letter response failed schema validation: {errors}"
-            ) from exc
+                "Cover letter response failed schema validation."
+            ) from None
 
         if len(response_model.paragraphs) == 0:
             raise AIOutputValidationError(
