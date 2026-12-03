@@ -10,6 +10,8 @@ from app.core.exceptions import (
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 from app.schemas.ai import (
+    CoverLetterRequest,
+    CoverLetterResponse,
     ResumeFeedbackRequest,
     ResumeFeedbackResponse,
     ResumeTailorRequest,
@@ -90,3 +92,27 @@ async def tailor_resume(
     """
     async with _handle_ai_exceptions():
         return await service.tailor_resume(request)
+
+
+@router.post("/cover-letter", response_model=CoverLetterResponse)
+async def generate_cover_letter(
+    request: CoverLetterRequest,
+    service: AIService = Depends(_get_ai_service),
+) -> CoverLetterResponse:
+    """
+    Generate a targeted, structured cover letter grounded in ATS analysis and job description.
+
+    Accepts the full AnalysisResponse payload produced by POST /resume/analyze
+    plus the original job description. Never re-runs the ATS engine internally.
+
+    Returns a CoverLetterResponse containing structured paragraphs with evidence mappings.
+
+    Error codes:
+    - 422  Invalid request body (FastAPI validation; no AI call made).
+    - 429  Provider rate limit exceeded.
+    - 502  Provider returned a response that failed output validation.
+    - 503  Provider unavailable or API key misconfiguration.
+    - 504  Provider request timed out.
+    """
+    async with _handle_ai_exceptions():
+        return await service.generate_cover_letter(request)

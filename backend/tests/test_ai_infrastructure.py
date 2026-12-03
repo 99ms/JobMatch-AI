@@ -946,3 +946,144 @@ class TestTailorEndpoint:
         resp = client.post("/ai/tailor", json=self._valid_payload())
         assert resp.status_code == 503
 
+
+class TestCoverLetterEndpoint:
+    """Tests the HTTP adapter layer for /ai/cover-letter."""
+
+    @staticmethod
+    def _client_with_provider(provider: BaseAIProvider) -> TestClient:
+        """Returns a TestClient whose AIService is backed by the given provider."""
+        from app.api.endpoints import ai as ai_module
+        from app.services.ai_service import AIService
+
+        test_service = AIService(provider=provider)
+        app.dependency_overrides[ai_module._get_ai_service] = lambda: test_service
+        client = TestClient(app, raise_server_exceptions=False)
+        return client
+
+    def teardown_method(self, _method):
+        """Clear dependency overrides after every test."""
+        app.dependency_overrides.clear()
+
+    def _valid_payload(self) -> dict:
+        return {
+            "job_description": "Senior Python developer position.",
+            "resume_stats": make_analysis_response().model_dump(),
+        }
+
+    def test_valid_request_returns_200_with_cover_letter(self):
+        client = self._client_with_provider(MockProvider(response_content=make_cover_letter_json()))
+        resp = client.post("/ai/cover-letter", json=self._valid_payload())
+        assert resp.status_code == 200
+        body = resp.json()
+        assert "paragraphs" in body
+        assert isinstance(body["paragraphs"], list)
+        assert len(body["paragraphs"]) > 0
+        assert body["paragraphs"][0]["section"] == "introduction"
+
+    def test_openapi_cover_letter_contract(self):
+        schema = app.openapi()
+        operation = schema["paths"]["/ai/cover-letter"]["post"]
+        request_schema = operation["requestBody"]["content"]["application/json"]["schema"]
+        response_schema = operation["responses"]["200"]["content"]["application/json"]["schema"]
+        assert request_schema["$ref"] == "#/components/schemas/CoverLetterRequest"
+        assert response_schema["$ref"] == "#/components/schemas/CoverLetterResponse"
+
+    def test_invalid_requests_do_not_call_provider(self):
+        provider = MockProvider(response_content=make_cover_letter_json())
+        generate = AsyncMock(wraps=provider.generate)
+        provider.generate = generate
+        client = self._client_with_provider(provider)
+        payload = self._valid_payload()
+        for invalid in (
+            {},
+            {"resume_stats": payload["resume_stats"]},
+            {"job_description": payload["job_description"]},
+        ):
+            assert client.post("/ai/cover-letter", json=invalid).status_code == 422
+        generate.assert_not_called()
+
+    def test_request_forwarded_unmutated_to_ai_service(self):
+        """Verifies endpoint forwards request to AIService without mutating request body or resume_stats."""
+        captured_requests = []
+
+        from app.api.endpoints import ai as ai_module
+        from app.services.ai_service import AIService
+
+        class MockService(AIService):
+            async def generate_cover_letter(self, request):
+                captured_requests.append(request)
+                return await super().generate_cover_letter(request)
+
+        test_service = MockService(provider=MockProvider(response_content=make_cover_letter_json()))
+        app.dependency_overrides[ai_module._get_ai_service] = lambda: test_service
+
+        client = TestClient(app, raise_server_exceptions=False)
+        payload = self._valid_payload()
+        resp = client.post("/ai/cover-letter", json=payload)
+        assert resp.status_code == 200
+
+        assert len(captured_requests) == 1
+        received_req = captured_requests[0]
+        assert received_req.job_description == payload["job_description"]
+        assert received_req.resume_stats.model_dump() == payload["resume_stats"]
+
+    def test_empty_json_object_returns_422_before_ai(self):
+        """FastAPI request validation must reject empty object {} without calling AIService."""
+        client = self._client_with_provider(MockProvider(response_content=make_cover_letter_json()))
+        resp = client.post("/ai/cover-letter", json={})
+        assert resp.status_code == 422
+
+    def test_missing_job_description_returns_422_before_ai(self):
+        client = self._client_with_provider(MockProvider(response_content=make_cover_letter_json()))
+        payload = self._valid_payload()
+        del payload["job_description"]
+        resp = client.post("/ai/cover-letter", json=payload)
+        assert resp.status_code == 422
+
+    def test_missing_resume_stats_returns_422_before_ai(self):
+        client = self._client_with_provider(MockProvider(response_content=make_cover_letter_json()))
+        payload = self._valid_payload()
+        del payload["resume_stats"]
+        resp = client.post("/ai/cover-letter", json=payload)
+        assert resp.status_code == 422
+
+    def test_rate_limit_error_returns_429(self):
+        client = self._client_with_provider(FailingProvider())
+        resp = client.post("/ai/cover-letter", json=self._valid_payload())
+        assert resp.status_code == 429
+
+    def test_timeout_error_returns_504(self):
+        class TimeoutProvider(BaseAIProvider):
+            model = "timeout"
+            async def generate(self, prompt: str) -> ProviderResponse:
+                raise AITimeoutError("Timed out.")
+
+        client = self._client_with_provider(TimeoutProvider())
+        resp = client.post("/ai/cover-letter", json=self._valid_payload())
+        assert resp.status_code == 504
+
+    def test_output_validation_error_returns_502(self):
+        client = self._client_with_provider(MockProvider(response_content="not-json"))
+        resp = client.post("/ai/cover-letter", json=self._valid_payload())
+        assert resp.status_code == 502
+
+    def test_invalid_api_key_returns_503(self):
+        class NoKeyProvider(BaseAIProvider):
+            model = "no-key"
+            async def generate(self, prompt: str) -> ProviderResponse:
+                raise InvalidAPIKeyError("No key.")
+
+        client = self._client_with_provider(NoKeyProvider())
+        resp = client.post("/ai/cover-letter", json=self._valid_payload())
+        assert resp.status_code == 503
+
+    def test_provider_unavailable_returns_503(self):
+        class UnavailableProvider(BaseAIProvider):
+            model = "unavailable"
+            async def generate(self, prompt: str) -> ProviderResponse:
+                raise ProviderUnavailableError("Down.")
+
+        client = self._client_with_provider(UnavailableProvider())
+        resp = client.post("/ai/cover-letter", json=self._valid_payload())
+        assert resp.status_code == 503
