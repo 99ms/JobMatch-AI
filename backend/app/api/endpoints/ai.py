@@ -1,7 +1,11 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from app.api.validation import PrivateInputRoute
 
 from app.core.exceptions import (
+    AIEvidenceDisabledError,
+    AIEvidenceModelUnsupportedError,
+    AIEvidenceRequiredError,
+    AIInputBudgetExceededError,
     AIOutputValidationError,
     AIRateLimitError,
     AITimeoutError,
@@ -21,7 +25,16 @@ from app.schemas.ai import (
 )
 from app.services.ai_service import AIService, ai_service
 
-router = APIRouter(prefix="/ai", tags=["AI"], route_class=PrivateInputRoute)
+router = APIRouter(
+    prefix="/ai",
+    tags=["AI"],
+    route_class=PrivateInputRoute,
+    responses={
+        409: {"description": "Resume evidence rollout is disabled."},
+        413: {"description": "Submitted evidence or model input exceeds its budget."},
+        503: {"description": "AI provider or evidence-aware model configuration is unavailable."},
+    },
+)
 
 
 def _get_ai_service() -> AIService:
@@ -34,6 +47,20 @@ async def _handle_ai_exceptions() -> AsyncGenerator[None, None]:
     """Context manager to map AI domain exceptions to HTTP error status codes."""
     try:
         yield
+    except AIEvidenceDisabledError:
+        raise HTTPException(status_code=409, detail="Resume evidence generation is disabled.") from None
+    except AIEvidenceRequiredError:
+        raise HTTPException(status_code=422, detail=[{
+            "loc": ["body", "resume_evidence"],
+            "type": "missing",
+            "msg": "This operation requires resume evidence.",
+        }]) from None
+    except AIInputBudgetExceededError:
+        raise HTTPException(status_code=413, detail="AI input exceeds the supported budget.") from None
+    except AIEvidenceModelUnsupportedError:
+        raise HTTPException(
+            status_code=503, detail="Resume evidence generation is unavailable for the configured model."
+        ) from None
     except AIRateLimitError:
         raise HTTPException(status_code=429, detail="AI provider rate limit exceeded.") from None
     except AITimeoutError:
@@ -47,13 +74,15 @@ async def _handle_ai_exceptions() -> AsyncGenerator[None, None]:
 @router.post("/resume-feedback", response_model=ResumeFeedbackResponse)
 async def resume_feedback(
     request: ResumeFeedbackRequest,
+    response: Response,
     service: AIService = Depends(_get_ai_service),
 ) -> ResumeFeedbackResponse:
     """
     Generate structured AI feedback for a resume based on structured ATS output.
 
-    Accepts the full AnalysisResponse payload produced by POST /resume/analyze
-    plus the original job description. Never re-runs the ATS engine internally.
+    Accepts ATS results and the original job description. With rollout enabled,
+    optional top-level resume evidence supports cited wording observations.
+    The ATS engine is never re-run.
 
     Returns a ResumeFeedbackResponse with six fields grounded in the ATS data:
     overall_assessment, strengths, weaknesses, missing_skills_explanation,
@@ -67,19 +96,21 @@ async def resume_feedback(
     - 504  Provider request timed out.
     """
     async with _handle_ai_exceptions():
+        response.headers["Cache-Control"] = "no-store"
         return await service.generate_resume_feedback(request)
 
 
 @router.post("/tailor", response_model=ResumeTailorResponse)
 async def tailor_resume(
     request: ResumeTailorRequest,
+    response: Response,
     service: AIService = Depends(_get_ai_service),
 ) -> ResumeTailorResponse:
     """
-    Generate section-by-section resume tailoring suggestions grounded in ATS analysis.
+    Generate section-by-section resume tailoring suggestions.
 
-    Accepts the full AnalysisResponse payload produced by POST /resume/analyze
-    plus the original job description. Never re-runs the ATS engine internally.
+    Rollout-enabled requests require top-level resume evidence. Legacy ATS-only
+    suggestions are not evidence-verified. The ATS engine is never re-run.
 
     Returns a ResumeTailorResponse containing:
     - tailoring_strategy: High-level overview of tailoring recommendations
@@ -93,19 +124,21 @@ async def tailor_resume(
     - 504  Provider request timed out.
     """
     async with _handle_ai_exceptions():
+        response.headers["Cache-Control"] = "no-store"
         return await service.tailor_resume(request)
 
 
 @router.post("/cover-letter", response_model=CoverLetterResponse)
 async def generate_cover_letter(
     request: CoverLetterRequest,
+    response: Response,
     service: AIService = Depends(_get_ai_service),
 ) -> CoverLetterResponse:
     """
-    Generate a targeted, structured cover letter grounded in ATS analysis and job description.
+    Generate a targeted, structured cover letter.
 
-    Accepts the full AnalysisResponse payload produced by POST /resume/analyze
-    plus the original job description. Never re-runs the ATS engine internally.
+    Rollout-enabled requests require top-level resume evidence. Legacy ATS-only
+    letters are not evidence-verified. The ATS engine is never re-run.
 
     Returns a CoverLetterResponse containing structured paragraphs with evidence mappings.
 
@@ -117,4 +150,5 @@ async def generate_cover_letter(
     - 504  Provider request timed out.
     """
     async with _handle_ai_exceptions():
+        response.headers["Cache-Control"] = "no-store"
         return await service.generate_cover_letter(request)

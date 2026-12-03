@@ -25,6 +25,7 @@ from app.providers.base_provider import BaseAIProvider
 from app.providers.provider_factory import ProviderFactory
 from app.providers.openai_provider import OpenAIProvider
 from app.schemas.ai import (
+    ProviderRequest,
     ProviderResponse,
     TokenUsage,
     ResumeFeedbackRequest,
@@ -164,7 +165,7 @@ class MockProvider(BaseAIProvider):
         )
         self.model = "mock-model"
 
-    async def generate(self, prompt: str) -> ProviderResponse:
+    async def generate(self, request: ProviderRequest) -> ProviderResponse:
         return make_provider_response(self.response_content)
 
 
@@ -174,7 +175,7 @@ class FailingProvider(BaseAIProvider):
     def __init__(self):
         self.model = "failing-model"
 
-    async def generate(self, prompt: str) -> ProviderResponse:
+    async def generate(self, request: ProviderRequest) -> ProviderResponse:
         raise AIRateLimitError("Rate limit exceeded.")
 
 
@@ -213,9 +214,10 @@ def test_ai_routes_keep_contracts_and_exclude_resume_evidence(
     assert marker not in caplog.text
     generate.assert_awaited_once()
     (prompt,) = generate.await_args.args
-    assert '"match_score": 75.0' in prompt
-    assert "resume_evidence" not in prompt
-    assert marker not in prompt
+    assert json.loads(prompt.data)["ats_results"]["match_score"] == 75.0
+    assert "resume_evidence" not in prompt.data
+    assert marker not in prompt.data
+    assert marker not in prompt.instructions
 
     # A missing sibling field would otherwise echo the supplied ATS object.
     del payload["resume_stats"]["match_score"]
@@ -429,7 +431,7 @@ class TestProviderAbstraction:
     @pytest.mark.asyncio
     async def test_mock_provider_returns_provider_response(self):
         provider = MockProvider()
-        response = await provider.generate("test prompt")
+        response = await provider.generate(ProviderRequest("test instructions", "test data"))
         assert isinstance(response, ProviderResponse)
         assert response.provider == "mock"
         assert isinstance(response.content, str)
@@ -465,15 +467,18 @@ class TestOpenAIProvider:
             make_openai_completion("Useful response", prompt_tokens=11, completion_tokens=7)
         )
 
-        response = await provider.generate("test prompt"
-        )
+        response = await provider.generate(ProviderRequest("test instructions", "test data"))
 
         client_class.assert_called_once_with(api_key="test-key")
         client.chat.completions.create.assert_awaited_once_with(
             model=settings.AI_MODEL_NAME,
-            messages=[{"role": "user", "content": "test prompt"}],
+            messages=[
+                {"role": "system", "content": "test instructions"},
+                {"role": "user", "content": "test data"},
+            ],
             temperature=settings.AI_TEMPERATURE,
             max_tokens=settings.AI_MAX_TOKENS,
+            store=False,
         )
         assert response.content == "Useful response"
         assert response.provider == "openai"
@@ -489,10 +494,11 @@ class TestOpenAIProvider:
             make_openai_completion("Generated response", None, None)
         )
 
-        response = await provider.generate("one two three"
-        )
+        response = await provider.generate(ProviderRequest("one two three", "four five"))
 
-        assert response.token_usage.prompt_tokens == estimate_tokens("one two three")
+        assert response.token_usage.prompt_tokens == (
+            estimate_tokens("one two three") + estimate_tokens("four five")
+        )
         assert response.token_usage.completion_tokens == estimate_tokens("Generated response")
 
     @pytest.mark.asyncio
@@ -501,7 +507,7 @@ class TestOpenAIProvider:
             with patch("app.providers.openai_provider.AsyncOpenAI") as client_class:
                 provider = OpenAIProvider()
                 with pytest.raises(InvalidAPIKeyError):
-                    await provider.generate("prompt")
+                    await provider.generate(ProviderRequest("instructions", "{}"))
 
         client_class.assert_not_called()
 
@@ -525,7 +531,7 @@ class TestOpenAIProvider:
 
         with patch("app.providers.openai_provider." + exception_name, FakeSDKError):
             with pytest.raises(expected_exception):
-                await provider.generate("prompt")
+                await provider.generate(ProviderRequest("instructions", "{}"))
 
     @pytest.mark.parametrize(
         "completion",
@@ -540,7 +546,7 @@ class TestOpenAIProvider:
         provider, _, _ = self._make_provider(completion)
 
         with pytest.raises(InvalidAIResponseError):
-            await provider.generate("prompt")
+            await provider.generate(ProviderRequest("instructions", "{}"))
 
 
 # ---------------------------------------------------------------------------
@@ -850,14 +856,14 @@ class TestPromptRender:
 
     @pytest.mark.asyncio
     async def test_service_sends_formatted_prompt_not_raw_template(self):
-        """The provider should receive a rendered prompt, not a template with {placeholders}."""
-        received_prompts: list[str] = []
+        """Generation receives the job data separately from the trusted template text."""
+        received_prompts: list[ProviderRequest] = []
 
         class CapturingProvider(BaseAIProvider):
             model = "capturing"
 
-            async def generate(self, prompt: str) -> ProviderResponse:
-                received_prompts.append(prompt)
+            async def generate(self, request: ProviderRequest) -> ProviderResponse:
+                received_prompts.append(request)
                 return make_provider_response(make_resume_feedback_json())
 
         service = AIService(provider=CapturingProvider())
@@ -870,9 +876,11 @@ class TestPromptRender:
 
         assert len(received_prompts) == 1
         sent = received_prompts[0]
-        assert "{job_description}" not in sent
-        assert "{resume_stats}" not in sent
-        assert "Backend engineer at Acme" in sent
+        assert "{job_description}" not in sent.instructions
+        assert "{resume_stats}" not in sent.instructions
+        assert "Backend engineer at Acme" not in sent.instructions
+        assert json.loads(sent.data)["job_description"] == "Backend engineer at Acme"
+        assert json.loads(sent.data)["ats_results"] == request.resume_stats.model_dump()
 
 
 # ---------------------------------------------------------------------------
@@ -935,7 +943,7 @@ class TestAIEndpoint:
     def test_timeout_error_returns_504(self):
         class TimeoutProvider(BaseAIProvider):
             model = "timeout"
-            async def generate(self, prompt: str) -> ProviderResponse:
+            async def generate(self, request: ProviderRequest) -> ProviderResponse:
                 raise AITimeoutError("Timed out.")
 
         client = self._client_with_provider(TimeoutProvider())
@@ -950,7 +958,7 @@ class TestAIEndpoint:
     def test_invalid_api_key_returns_503(self):
         class NoKeyProvider(BaseAIProvider):
             model = "no-key"
-            async def generate(self, prompt: str) -> ProviderResponse:
+            async def generate(self, request: ProviderRequest) -> ProviderResponse:
                 raise InvalidAPIKeyError("No key.")
 
         client = self._client_with_provider(NoKeyProvider())
@@ -960,7 +968,7 @@ class TestAIEndpoint:
     def test_provider_unavailable_returns_503(self):
         class UnavailableProvider(BaseAIProvider):
             model = "unavailable"
-            async def generate(self, prompt: str) -> ProviderResponse:
+            async def generate(self, request: ProviderRequest) -> ProviderResponse:
                 raise ProviderUnavailableError("Down.")
 
         client = self._client_with_provider(UnavailableProvider())
@@ -1029,7 +1037,7 @@ class TestTailorEndpoint:
     def test_timeout_error_returns_504(self):
         class TimeoutProvider(BaseAIProvider):
             model = "timeout"
-            async def generate(self, prompt: str) -> ProviderResponse:
+            async def generate(self, request: ProviderRequest) -> ProviderResponse:
                 raise AITimeoutError("Timed out.")
 
         client = self._client_with_provider(TimeoutProvider())
@@ -1044,7 +1052,7 @@ class TestTailorEndpoint:
     def test_invalid_api_key_returns_503(self):
         class NoKeyProvider(BaseAIProvider):
             model = "no-key"
-            async def generate(self, prompt: str) -> ProviderResponse:
+            async def generate(self, request: ProviderRequest) -> ProviderResponse:
                 raise InvalidAPIKeyError("No key.")
 
         client = self._client_with_provider(NoKeyProvider())
@@ -1054,7 +1062,7 @@ class TestTailorEndpoint:
     def test_provider_unavailable_returns_503(self):
         class UnavailableProvider(BaseAIProvider):
             model = "unavailable"
-            async def generate(self, prompt: str) -> ProviderResponse:
+            async def generate(self, request: ProviderRequest) -> ProviderResponse:
                 raise ProviderUnavailableError("Down.")
 
         client = self._client_with_provider(UnavailableProvider())
@@ -1171,7 +1179,7 @@ class TestCoverLetterEndpoint:
     def test_timeout_error_returns_504(self):
         class TimeoutProvider(BaseAIProvider):
             model = "timeout"
-            async def generate(self, prompt: str) -> ProviderResponse:
+            async def generate(self, request: ProviderRequest) -> ProviderResponse:
                 raise AITimeoutError("Timed out.")
 
         client = self._client_with_provider(TimeoutProvider())
@@ -1186,7 +1194,7 @@ class TestCoverLetterEndpoint:
     def test_invalid_api_key_returns_503(self):
         class NoKeyProvider(BaseAIProvider):
             model = "no-key"
-            async def generate(self, prompt: str) -> ProviderResponse:
+            async def generate(self, request: ProviderRequest) -> ProviderResponse:
                 raise InvalidAPIKeyError("No key.")
 
         client = self._client_with_provider(NoKeyProvider())
@@ -1196,7 +1204,7 @@ class TestCoverLetterEndpoint:
     def test_provider_unavailable_returns_503(self):
         class UnavailableProvider(BaseAIProvider):
             model = "unavailable"
-            async def generate(self, prompt: str) -> ProviderResponse:
+            async def generate(self, request: ProviderRequest) -> ProviderResponse:
                 raise ProviderUnavailableError("Down.")
 
         client = self._client_with_provider(UnavailableProvider())

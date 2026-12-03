@@ -9,6 +9,7 @@ from fastapi.routing import APIRoute
 
 _PUBLIC_FIELDS = frozenset({
     "body", "file", "job_description", "resume_stats", "filename", "match_score",
+    "resume_evidence", "id", "label", "text",
     "matching_keywords", "missing_keywords", "matched_skills", "missing_skills",
     "statistics", "sections", "category", "weight", "points_earned",
     "points_possible", "total_required_skills", "total_matched_skills",

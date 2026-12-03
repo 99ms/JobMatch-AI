@@ -1,9 +1,17 @@
+import json
 import logging
 import time
 import uuid
 from typing import Any, Dict
 
-from app.core.exceptions import AIException
+from app.core.config import settings
+from app.core.exceptions import (
+    AIEvidenceDisabledError,
+    AIEvidenceModelUnsupportedError,
+    AIEvidenceRequiredError,
+    AIException,
+    AIInputBudgetExceededError,
+)
 from app.providers.base_provider import BaseAIProvider
 from app.providers.provider_factory import ProviderFactory
 from app.schemas.ai import (
@@ -15,6 +23,8 @@ from app.schemas.ai import (
     CoverLetterResponse,
     InterviewQuestionsRequest,
     InterviewQuestionsResponse,
+    EvidenceAIRequest,
+    ProviderRequest,
 )
 from app.utils.prompt_manager import PromptManager
 from app.utils.response_parser import ResponseParser
@@ -77,7 +87,7 @@ class AIService:
     # Internal helpers
     # ------------------------------------------------------------------
 
-    async def _call_provider(self, operation: str, prompt: str) -> str:
+    async def _call_provider(self, operation: str, request: ProviderRequest) -> str:
         """
         Executes a prompt against the injected provider and returns raw content.
         Handles timing, logging, and exception normalisation.
@@ -88,7 +98,7 @@ class AIService:
         error_msg: str | None = None
 
         try:
-            response = await self._provider.generate(prompt)
+            response = await self._provider.generate(request)
             return response.content
         except AIException as exc:
             success = False
@@ -106,9 +116,39 @@ class AIService:
                 error=error_msg,
             )
 
-    # ------------------------------------------------------------------
-    # Public interface — infrastructure stubs
-    # ------------------------------------------------------------------
+    def _prepare_generation(
+        self, request: EvidenceAIRequest, prompt_name: str, *, evidence_required: bool
+    ) -> ProviderRequest:
+        evidence = request.resume_evidence
+        if not settings.AI_EVIDENCE_ENABLED and evidence is not None:
+            raise AIEvidenceDisabledError()
+        if settings.AI_EVIDENCE_ENABLED and evidence_required and evidence is None:
+            raise AIEvidenceRequiredError()
+
+        data: dict[str, object] = {
+            "ats_results": request.resume_stats.model_dump(mode="json"),
+            "job_description": request.job_description,
+        }
+        if evidence is not None:
+            evidence_data = evidence.model_dump(mode="json")
+            evidence_json = json.dumps(evidence_data, separators=(",", ":"))
+            if len(evidence_json.encode("utf-8")) > settings.AI_EVIDENCE_MAX_BYTES:
+                raise AIInputBudgetExceededError()
+            data["candidate_evidence"] = evidence_data
+
+        generation = ProviderRequest(
+            instructions=PromptManager.get_instructions(
+                prompt_name, "v2" if evidence is not None else "v1"
+            ),
+            data=json.dumps(data),
+        )
+        if evidence is not None:
+            fits = self._provider.evidence_input_fits(generation)
+            if fits is None:
+                raise AIEvidenceModelUnsupportedError()
+            if not fits:
+                raise AIInputBudgetExceededError()
+        return generation
 
     async def generate_resume_feedback(
         self, request: ResumeFeedbackRequest
@@ -117,45 +157,36 @@ class AIService:
         Renders the feedback prompt with the structured ATS output, delegates generation,
         and returns a validated ResumeFeedbackResponse.
         """
-        prompt = PromptManager.render(
-            "resume_feedback",
-            "v1",
-            job_description=request.job_description,
-            resume_stats=request.resume_stats.model_dump_json(indent=2),
+        generation = self._prepare_generation(request, "resume_feedback", evidence_required=False)
+        content = await self._call_provider("generate_resume_feedback", generation)
+        return ResponseParser.parse_resume_feedback(
+            content, evidence_aware=request.resume_evidence is not None
         )
-        content = await self._call_provider("generate_resume_feedback", prompt)
-        return ResponseParser.parse_resume_feedback(content)
 
     async def tailor_resume(
         self, request: ResumeTailorRequest
     ) -> ResumeTailorResponse:
-        prompt = PromptManager.render(
-            "tailor_resume",
-            "v1",
-            job_description=request.job_description,
-            resume_stats=request.resume_stats.model_dump_json(indent=2),
+        generation = self._prepare_generation(request, "tailor_resume", evidence_required=True)
+        content = await self._call_provider("tailor_resume", generation)
+        return ResponseParser.parse_resume_tailor(
+            content, evidence_aware=request.resume_evidence is not None
         )
-        content = await self._call_provider("tailor_resume", prompt)
-        return ResponseParser.parse_resume_tailor(content)
 
     async def generate_cover_letter(
         self, request: CoverLetterRequest
     ) -> CoverLetterResponse:
-        prompt = PromptManager.render(
-            "cover_letter",
-            "v1",
-            job_description=request.job_description,
-            resume_stats=request.resume_stats.model_dump_json(indent=2),
+        generation = self._prepare_generation(request, "cover_letter", evidence_required=True)
+        content = await self._call_provider("generate_cover_letter", generation)
+        return ResponseParser.parse_cover_letter(
+            content, evidence_aware=request.resume_evidence is not None
         )
-        content = await self._call_provider("generate_cover_letter", prompt)
-        return ResponseParser.parse_cover_letter(content)
 
     async def generate_interview_questions(
         self, request: InterviewQuestionsRequest
     ) -> InterviewQuestionsResponse:
         """Stub."""
         prompt = PromptManager.get_prompt("interview_questions", "v1")
-        _ = await self._call_provider("generate_interview_questions", prompt)
+        _ = await self._call_provider("generate_interview_questions", ProviderRequest(prompt, "{}"))
         return InterviewQuestionsResponse(questions=[])
 
 

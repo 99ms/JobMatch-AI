@@ -5,6 +5,17 @@ PROMPTS_DIR = Path(__file__).parent.parent.parent / "prompts"
 
 class PromptManager:
     @staticmethod
+    def get_instructions(prompt_name: str, version: str) -> str:
+        template = PromptManager.get_prompt(prompt_name, version)
+        if version == "v1":
+            # Retain the v1 templates while moving their data out of the instruction role.
+            instructions, separator, _ = template.partition("\nJOB DESCRIPTION")
+            if not separator:
+                raise ValueError("Legacy AI prompt is missing its data boundary.")
+            return instructions.partition("\nINPUT DATA\n")[0].strip().format()
+        return template.strip()
+
+    @staticmethod
     def get_prompt(prompt_name: str, version: str = "v1") -> str:
         """
         Loads a raw prompt template from disk by name and version.

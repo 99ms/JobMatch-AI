@@ -1,6 +1,44 @@
 # AI Architecture — JobMatch AI
 
-This document describes the AI infrastructure introduced in **Milestone 2.75**. No user-facing AI generation exists yet. This layer exists solely to prepare the application for clean, maintainable, provider-independent AI integration in Milestone 3 and beyond.
+## Current evidence-aware rollout
+
+`POST /ai/resume-feedback`, `POST /ai/tailor`, and `POST /ai/cover-letter`
+accept ATS-only `resume_stats`, a separate `job_description`, and an optional
+top-level `resume_evidence` object. Supplied evidence must have at least one
+section with a unique, nonblank ID and nonblank label and text. Section order
+and wording are preserved. The server treats these values as client input.
+
+`AI_EVIDENCE_ENABLED` defaults to false. Valid evidence-bearing requests get
+HTTP 409 while disabled. Malformed evidence gets a redacted HTTP 422. Omitted
+or null evidence keeps the legacy v1 flow when the gate is off. Legacy
+tailoring and cover letters are ATS-only drafts whose candidate claims and
+original passages have no evidence verification. Enabling the backend gate
+requires evidence for tailoring and cover letters (HTTP 422 if absent).
+Feedback keeps its ATS-only option. Evidence-aware generation uses v2
+instructions and structured user data. AI responses use `Cache-Control: no-store`.
+
+Leave the rollout gate disabled until provenance validation (5B.1C), frontend
+state integrity (5B.2), and explicit approval for frontend evidence transmission.
+The frontend currently submits ATS-only requests.
+
+`AI_EVIDENCE_MAX_BYTES` defaults to 131,072 bytes of compact JSON evidence.
+This is a separate limit from the extracted PDF text cap. The OpenAI adapter
+currently supports an evidence budget for `gpt-4o` and
+`gpt-4o-2024-11-20`. It counts a conservative one token per UTF-8 byte of
+the two message contents, plus 64 tokens for framing and a 2,048-token safety
+margin, and reserves the same `AI_MAX_TOKENS` that it sends to the API. For
+these byte-level BPE models this bounds ordinary text content. Message framing
+is estimated and a tokenizer is not installed locally. Unsupported models or
+invalid output budgets get HTTP 503. Over-budget requests get HTTP 413 before
+provider execution, with no truncation.
+
+The versioned instructions are sent separately from user-provided JSON.
+The v2 contracts enforce citation structure and distinguish candidate
+citations from the ATS and job-description context. Citation membership and
+excerpt verification are deferred, and structural validation and role
+separation cannot establish factual accuracy or prevent all prompt injection.
+
+The sections below describe the original **Milestone 2.75** infrastructure.
 
 ---
 
